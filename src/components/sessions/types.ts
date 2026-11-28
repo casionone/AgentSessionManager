@@ -6,6 +6,8 @@ export type ProviderFilter =
   | "copilot"
   | "deepseek"
   | "grokbuild"
+  | "halo"
+  | "weworker"
   | "workbuddy"
   | "codebuddy"
   | "kimi"
@@ -45,6 +47,8 @@ export const PROVIDER_FILTER_ORDER = [
   "copilot",
   "deepseek",
   "grokbuild",
+  "halo",
+  "weworker",
   "workbuddy",
   "codebuddy",
   "kimi",

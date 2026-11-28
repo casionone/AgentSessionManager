@@ -584,3 +584,14 @@ pub fn read_pi_native_defaults() -> Result<PiNativeDefaults, String> {
         .map_err(|error| format!("无法读取 Pi 设置 {}：{error}", path.display()))?;
     json5::from_str(&text).map_err(|error| format!("无法解析 Pi 设置 {}：{error}", path.display()))
 }
+
+/// Halo 数据根目录：对战 Halo 的 `getHaloDir()`，支持 `HALO_DATA_DIR` 覆盖，
+/// 开发态 `~/.halo-dev` 与发行态 `~/.halo` 都兼容。
+pub fn halo_home() -> PathBuf {
+    configured_dir("HALO_DATA_DIR").unwrap_or_else(|| home_dir().join(".halo"))
+}
+
+/// WeWorker 数据根目录：`~/.weworker`，可用 `WEWORKER_HOME` 覆盖。
+pub fn weworker_home() -> PathBuf {
+    configured_dir("WEWORKER_HOME").unwrap_or_else(|| home_dir().join(".weworker"))
+}

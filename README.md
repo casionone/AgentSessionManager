@@ -4,7 +4,7 @@
 
 # Agent会话管理
 
-**面向 13 种本地编码 Agent 的一站式桌面会话浏览、结构化阅读、全文检索与安全清理工具**
+**面向 15 种本地 AI Agent 的一站式桌面会话浏览、结构化阅读、全文检索与安全清理工具**
 
 <sub>Standalone desktop session manager for local coding agents — browse, full-text search, inspect chain-of-thought & diffs, export Markdown, and safely clean up Codex, Claude Code, Gemini CLI, GitHub Copilot, DeepSeek Harness, WorkBuddy, CodeBuddy, Kimi CLI, OpenClaw, OpenCode, ZCode, Pi and Grok Build sessions on Windows and Linux.</sub>
 
@@ -36,7 +36,7 @@
 
 ## ✨ 主要特性
 
-- 🔍 **十三种编码 Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build** 的本地会话记录、父子代理谱系与项目目录绑定。
+- 🔍 **十五种 AI Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build、Halo、WeWorker** 的本地会话记录、父子代理谱系与项目目录绑定。其中 Halo 与 WeWorker 为只读接入（浏览、结构化阅读与全文检索），删除请在原工具中完成。
 - 🧠 **两段式思维链与结构化阅读引擎**：
   - 按各 Agent 原生视觉风格呈现推理块（`✻ 思考中…` / `• 推理` / `✦ 想法` / `Thought` / `Thinking…`），默认单行展示摘要、字数与耗时，点击展开预览并可经 `ContentRef` 按需分页拉取最高 2 MB 完整推理正文；加密推理块静态标识「思考内容不可见」。
   - 顶栏 **`全部 | 对话 | 改动`** 三态视图与会话内搜索、Markdown 复制及 `.md` 导出全链路联动（切至 `对话` 一键呈现纯净问答，切至 `改动` 聚焦代码修改清单）。
@@ -109,6 +109,8 @@ flowchart LR
 | **ZCode** | `~/.zcode/cli/db/db.sqlite`、`~/.zcode/v2/tasks-index.sqlite`，可用 `ZCODE_DATA_BASE_DIR`、`ZCODE_STORAGE_DIR` 覆盖 |
 | **Pi** | `~/.pi/agent`（`sessions/`，兼容 `@mariozechner` 与 `@earendil-works` 分支），可用 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR` 覆盖 |
 | **Grok Build** | `~/.grok/sessions`、`~/.grok/archived_sessions`，可用 `GROK_HOME`（兼容 `GROK_CONFIG_DIR`）覆盖 |
+| **Halo** | `HALO_DATA_DIR` 或 `~/.halo`（开发态 `~/.halo-dev`）下的 `spaces-index.json`；各 space 的 `.halo/conversations/{id}.json` 与 `{id}.thoughts.json`（临时 space 为 `conversations/`）。**仅支持浏览与检索，不支持删除** |
+| **WeWorker** | `~/.weworker/works.db`（`works` / `projects` / `messages` 表）与 `archived-works.json`，可用 `WEWORKER_HOME` 覆盖。**仅支持浏览与检索，不支持删除** |
 
 </details>
 

@@ -234,7 +234,7 @@ export const AGENT_READER_STYLES: Readonly<
  * - zcode -> opencode
  * - openclaw -> pi
  * - claude / codex / gemini / opencode / pi -> 原生风格
- * - 其余（deepseek / kimi / grokbuild / copilot 等）-> generic
+ * - 其余（deepseek / kimi / grokbuild / copilot / halo / weworker 等）-> generic
  */
 export const getAgentReaderStyle = (
   providerId: string | null | undefined,

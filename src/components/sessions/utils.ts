@@ -183,6 +183,8 @@ export const getProviderLabel = (
     opencode: "OpenCode",
     zcode: "ZCode",
     grokbuild: "Grok Build",
+    halo: "Halo",
+    weworker: "WeWorker",
     pi: "Pi",
     deepseek: "DeepSeek Harness",
     workbuddy: "WorkBuddy",
@@ -587,6 +589,8 @@ export const SESSION_APP_IDS = [
   "codebuddy",
   "kimi",
   "grokbuild",
+  "halo",
+  "weworker",
 ] as const;
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];

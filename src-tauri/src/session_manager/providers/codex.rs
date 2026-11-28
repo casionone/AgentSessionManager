@@ -1788,7 +1788,7 @@ fn normalized_rollout_path(path: &str) -> String {
         .unwrap_or(path);
     #[cfg(not(target_os = "windows"))]
     {
-        return path.trim_end_matches('/').to_string();
+        path.trim_end_matches('/').to_string()
     }
     #[cfg(target_os = "windows")]
     {

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::{
-    claude, codebuddy, codex, copilot, deepseek, gemini, grokbuild, kimi, openclaw, opencode, pi,
-    workbuddy, zcode,
+    claude, codebuddy, codex, copilot, deepseek, gemini, grokbuild, halo, kimi, openclaw, opencode,
+    pi, weworker, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +119,8 @@ fn scan_report() -> SessionScanReport {
             ("copilot", copilot::scan_sessions),
             ("opencode", opencode::scan_sessions),
             ("grokbuild", grokbuild::scan_sessions),
+            ("halo", halo::scan_sessions),
+            ("weworker", weworker::scan_sessions),
             ("pi", pi::scan_sessions),
             ("zcode", zcode::scan_sessions),
             ("deepseek", deepseek::scan_sessions),
@@ -322,6 +324,7 @@ fn dispatch_messages(provider_id: &str, path: &Path) -> Result<Vec<SessionMessag
         "copilot" => copilot::load_messages(path),
         "opencode" => opencode::load_messages(path),
         "grokbuild" => grokbuild::load_messages(path),
+        "halo" => halo::load_messages(path),
         "pi" => pi::load_messages(path),
         "deepseek" => deepseek::load_messages(path),
         "workbuddy" => workbuddy::load_messages(path),
@@ -370,6 +373,7 @@ enum SqliteSourceKind {
     OpenCode,
     ZCode,
     WorkBuddy,
+    WeWorker,
 }
 
 fn sqlite_source_kind(source_path: &str) -> Option<SqliteSourceKind> {
@@ -377,6 +381,8 @@ fn sqlite_source_kind(source_path: &str) -> Option<SqliteSourceKind> {
         Some(SqliteSourceKind::ZCode)
     } else if source_path.starts_with("sqlite-workbuddy:") {
         Some(SqliteSourceKind::WorkBuddy)
+    } else if source_path.starts_with("sqlite-weworker:") {
+        Some(SqliteSourceKind::WeWorker)
     } else if source_path.starts_with("sqlite:") {
         Some(SqliteSourceKind::OpenCode)
     } else {
@@ -390,6 +396,7 @@ fn sqlite_source_owner(provider_id: &str) -> Option<SqliteSourceKind> {
         "opencode" => Some(SqliteSourceKind::OpenCode),
         "zcode" => Some(SqliteSourceKind::ZCode),
         "workbuddy" => Some(SqliteSourceKind::WorkBuddy),
+        "weworker" => Some(SqliteSourceKind::WeWorker),
         _ => None,
     }
 }
@@ -421,6 +428,7 @@ pub(crate) fn index_sources(
             SqliteSourceKind::OpenCode => opencode::sqlite_transcript_sources(source_path),
             SqliteSourceKind::ZCode => zcode::transcript_sources(source_path),
             SqliteSourceKind::WorkBuddy => workbuddy::sqlite_transcript_sources(source_path),
+            SqliteSourceKind::WeWorker => weworker::transcript_sources(source_path),
         };
     }
     let path = validated_file_source(provider_id, source_path).ok()?;
@@ -465,6 +473,14 @@ pub fn load_transcript(
                     ))),
                 }
             }
+            SqliteSourceKind::WeWorker => match weworker::transcript_sources(source_path) {
+                Some(sources) => cached_transcript(provider_id, source_path, sources, || {
+                    weworker::load_messages(source_path)
+                }),
+                None => Ok(Arc::new(cache::Transcript::new(weworker::load_messages(
+                    source_path,
+                )?))),
+            },
         };
     }
 
@@ -537,6 +553,11 @@ pub(crate) fn load_transcript_for_index(
             SqliteSourceKind::WorkBuddy => {
                 peek_or_direct(workbuddy::sqlite_transcript_sources(source_path), &|| {
                     workbuddy::load_messages_sqlite(source_path)
+                })
+            }
+            SqliteSourceKind::WeWorker => {
+                peek_or_direct(weworker::transcript_sources(source_path), &|| {
+                    weworker::load_messages(source_path)
                 })
             }
         };
@@ -620,6 +641,17 @@ fn plan_entry_skips_preflight(item: &SessionMeta) -> Result<bool, String> {
 }
 
 fn preflight_deletion(plan: &[SessionMeta]) -> Result<(), String> {
+    // Halo 的会话文件位于用户 space 目录内，WeWorker 的会话位于共享 works.db。
+    // 这两个 provider 是只读接入，删除必须显式拒绝，避免误删项目目录或数据库。
+    if let Some(item) = plan
+        .iter()
+        .find(|item| matches!(item.provider_id.as_str(), "halo" | "weworker"))
+    {
+        return Err(format!(
+            "{} 会话目前仅支持浏览与检索，暂不支持在此删除，请在原工具中清理",
+            item.provider_id
+        ));
+    }
     if plan.iter().any(|item| item.provider_id == "codex") {
         validate_codex_sqlite_home_preflight()?;
     }
@@ -1176,6 +1208,8 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "copilot" => copilot::session_roots(),
         "opencode" => vec![opencode::get_opencode_data_dir()],
         "grokbuild" => grokbuild::session_roots(),
+        "halo" => halo::session_roots(),
+        "weworker" => weworker::session_roots(),
         "pi" => pi::session_roots(),
         "deepseek" => deepseek::session_roots(),
         "zcode" => vec![zcode::database_path()

@@ -19,7 +19,9 @@
     "workbuddy": "WorkBuddy",
     "codebuddy": "CodeBuddy",
     "kimi": "Kimi CLI",
-    "openclaw": "OpenClaw"
+    "openclaw": "OpenClaw",
+    "halo": "Halo",
+    "weworker": "WeWorker"
   },
   "sessionManager": {
     "providerFilterAll": "全部 Agent",
