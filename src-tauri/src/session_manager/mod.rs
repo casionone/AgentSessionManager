@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::{
-    claude, codebuddy, codex, copilot, deepseek, gemini, grokbuild, halo, kimi, openclaw, opencode,
-    pi, weworker, workbuddy, zcode,
+    astrbot, claude, codebuddy, codex, copilot, deepseek, gemini, grokbuild, halo, kimi, openclaw,
+    opencode, pi, weworker, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +121,7 @@ fn scan_report() -> SessionScanReport {
             ("grokbuild", grokbuild::scan_sessions),
             ("halo", halo::scan_sessions),
             ("weworker", weworker::scan_sessions),
+            ("astrbot", astrbot::scan_sessions),
             ("pi", pi::scan_sessions),
             ("zcode", zcode::scan_sessions),
             ("deepseek", deepseek::scan_sessions),
@@ -374,6 +375,7 @@ enum SqliteSourceKind {
     ZCode,
     WorkBuddy,
     WeWorker,
+    AstrBot,
 }
 
 fn sqlite_source_kind(source_path: &str) -> Option<SqliteSourceKind> {
@@ -383,6 +385,8 @@ fn sqlite_source_kind(source_path: &str) -> Option<SqliteSourceKind> {
         Some(SqliteSourceKind::WorkBuddy)
     } else if source_path.starts_with("sqlite-weworker:") {
         Some(SqliteSourceKind::WeWorker)
+    } else if source_path.starts_with("sqlite-astrbot:") {
+        Some(SqliteSourceKind::AstrBot)
     } else if source_path.starts_with("sqlite:") {
         Some(SqliteSourceKind::OpenCode)
     } else {
@@ -397,6 +401,7 @@ fn sqlite_source_owner(provider_id: &str) -> Option<SqliteSourceKind> {
         "zcode" => Some(SqliteSourceKind::ZCode),
         "workbuddy" => Some(SqliteSourceKind::WorkBuddy),
         "weworker" => Some(SqliteSourceKind::WeWorker),
+        "astrbot" => Some(SqliteSourceKind::AstrBot),
         _ => None,
     }
 }
@@ -429,6 +434,7 @@ pub(crate) fn index_sources(
             SqliteSourceKind::ZCode => zcode::transcript_sources(source_path),
             SqliteSourceKind::WorkBuddy => workbuddy::sqlite_transcript_sources(source_path),
             SqliteSourceKind::WeWorker => weworker::transcript_sources(source_path),
+            SqliteSourceKind::AstrBot => astrbot::transcript_sources(source_path),
         };
     }
     let path = validated_file_source(provider_id, source_path).ok()?;
@@ -478,6 +484,14 @@ pub fn load_transcript(
                     weworker::load_messages(source_path)
                 }),
                 None => Ok(Arc::new(cache::Transcript::new(weworker::load_messages(
+                    source_path,
+                )?))),
+            },
+            SqliteSourceKind::AstrBot => match astrbot::transcript_sources(source_path) {
+                Some(sources) => cached_transcript(provider_id, source_path, sources, || {
+                    astrbot::load_messages(source_path)
+                }),
+                None => Ok(Arc::new(cache::Transcript::new(astrbot::load_messages(
                     source_path,
                 )?))),
             },
@@ -558,6 +572,11 @@ pub(crate) fn load_transcript_for_index(
             SqliteSourceKind::WeWorker => {
                 peek_or_direct(weworker::transcript_sources(source_path), &|| {
                     weworker::load_messages(source_path)
+                })
+            }
+            SqliteSourceKind::AstrBot => {
+                peek_or_direct(astrbot::transcript_sources(source_path), &|| {
+                    astrbot::load_messages(source_path)
                 })
             }
         };
@@ -641,11 +660,11 @@ fn plan_entry_skips_preflight(item: &SessionMeta) -> Result<bool, String> {
 }
 
 fn preflight_deletion(plan: &[SessionMeta]) -> Result<(), String> {
-    // Halo 的会话文件位于用户 space 目录内，WeWorker 的会话位于共享 works.db。
-    // 这两个 provider 是只读接入，删除必须显式拒绝，避免误删项目目录或数据库。
+    // Halo 的会话文件位于用户 space 目录内，WeWorker / AstrBot 的会话位于共享数据库。
+    // 这些 provider 是只读接入，删除必须显式拒绝，避免误删项目目录或数据库。
     if let Some(item) = plan
         .iter()
-        .find(|item| matches!(item.provider_id.as_str(), "halo" | "weworker"))
+        .find(|item| matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot"))
     {
         return Err(format!(
             "{} 会话目前仅支持浏览与检索，暂不支持在此删除，请在原工具中清理",
@@ -1210,6 +1229,7 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "grokbuild" => grokbuild::session_roots(),
         "halo" => halo::session_roots(),
         "weworker" => weworker::session_roots(),
+        "astrbot" => astrbot::session_roots(),
         "pi" => pi::session_roots(),
         "deepseek" => deepseek::session_roots(),
         "zcode" => vec![zcode::database_path()

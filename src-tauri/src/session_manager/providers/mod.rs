@@ -1,3 +1,4 @@
+pub mod astrbot;
 pub mod blocks;
 pub mod claude;
 pub mod codebuddy;

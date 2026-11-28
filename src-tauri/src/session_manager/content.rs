@@ -76,6 +76,13 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         let (db, session_id) =
             super::providers::weworker::validate_sqlite_source_for_content(source_path)?;
         SourceLocation::Sqlite { db, session_id }
+    } else if source_path.starts_with("sqlite-astrbot:") {
+        if provider_id != "astrbot" {
+            return Err("会话来源与 Agent 不匹配".to_string());
+        }
+        let (db, session_id) =
+            super::providers::astrbot::validate_sqlite_source_for_content(source_path)?;
+        SourceLocation::Sqlite { db, session_id }
     } else if source_path.starts_with("sqlite:") {
         if provider_id != "opencode" {
             return Err("会话来源与 Agent 不匹配".to_string());

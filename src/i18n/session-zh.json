@@ -21,7 +21,8 @@
     "kimi": "Kimi CLI",
     "openclaw": "OpenClaw",
     "halo": "Halo",
-    "weworker": "WeWorker"
+    "weworker": "WeWorker",
+    "astrbot": "AstrBot"
   },
   "sessionManager": {
     "providerFilterAll": "全部 Agent",

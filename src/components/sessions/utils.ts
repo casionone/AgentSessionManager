@@ -185,6 +185,7 @@ export const getProviderLabel = (
     grokbuild: "Grok Build",
     halo: "Halo",
     weworker: "WeWorker",
+    astrbot: "AstrBot",
     pi: "Pi",
     deepseek: "DeepSeek Harness",
     workbuddy: "WorkBuddy",
@@ -591,6 +592,7 @@ export const SESSION_APP_IDS = [
   "grokbuild",
   "halo",
   "weworker",
+  "astrbot",
 ] as const;
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];

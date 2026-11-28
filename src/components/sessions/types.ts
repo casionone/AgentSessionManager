@@ -8,6 +8,7 @@ export type ProviderFilter =
   | "grokbuild"
   | "halo"
   | "weworker"
+  | "astrbot"
   | "workbuddy"
   | "codebuddy"
   | "kimi"
@@ -49,6 +50,7 @@ export const PROVIDER_FILTER_ORDER = [
   "grokbuild",
   "halo",
   "weworker",
+  "astrbot",
   "workbuddy",
   "codebuddy",
   "kimi",

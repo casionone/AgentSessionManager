@@ -4,7 +4,7 @@
 
 # Agent会话管理
 
-**面向 15 种本地 AI Agent 的一站式桌面会话浏览、结构化阅读、全文检索与安全清理工具**
+**面向 16 种本地 AI Agent 的一站式桌面会话浏览、结构化阅读、全文检索与安全清理工具**
 
 <sub>Standalone desktop session manager for local coding agents — browse, full-text search, inspect chain-of-thought & diffs, export Markdown, and safely clean up Codex, Claude Code, Gemini CLI, GitHub Copilot, DeepSeek Harness, WorkBuddy, CodeBuddy, Kimi CLI, OpenClaw, OpenCode, ZCode, Pi and Grok Build sessions on Windows and Linux.</sub>
 
@@ -36,7 +36,7 @@
 
 ## ✨ 主要特性
 
-- 🔍 **十五种 AI Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build、Halo、WeWorker** 的本地会话记录、父子代理谱系与项目目录绑定。其中 Halo 与 WeWorker 为只读接入（浏览、结构化阅读与全文检索），删除请在原工具中完成。
+- 🔍 **十六种 AI Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build、Halo、WeWorker、AstrBot** 的本地会话记录、父子代理谱系与项目目录绑定。其中 Halo、WeWorker 与 AstrBot 为只读接入（浏览、结构化阅读与全文检索），删除请在原工具中完成。
 - 🧠 **两段式思维链与结构化阅读引擎**：
   - 按各 Agent 原生视觉风格呈现推理块（`✻ 思考中…` / `• 推理` / `✦ 想法` / `Thought` / `Thinking…`），默认单行展示摘要、字数与耗时，点击展开预览并可经 `ContentRef` 按需分页拉取最高 2 MB 完整推理正文；加密推理块静态标识「思考内容不可见」。
   - 顶栏 **`全部 | 对话 | 改动`** 三态视图与会话内搜索、Markdown 复制及 `.md` 导出全链路联动（切至 `对话` 一键呈现纯净问答，切至 `改动` 聚焦代码修改清单）。
@@ -56,11 +56,12 @@
 
 ```mermaid
 flowchart LR
-  subgraph Agents["13 种本地 Agent 原始存储（只读解析，零格式侵入）"]
+  subgraph Agents["16 种本地 Agent 原始存储（只读解析，零格式侵入）"]
     A1["Claude Code / WorkBuddy / CodeBuddy<br/>JSONL · SQLite · Rollback 边车"]
     A2["Codex / Grok Build / DeepSeek<br/>Rollout JSONL · Zstd · SQLite"]
     A3["OpenCode / ZCode / Pi / OpenClaw<br/>SQLite WAL · DAG · JSON"]
     A4["Gemini CLI / Copilot / Kimi<br/>Chats JSONL · Events · Wire"]
+    A5["Halo / WeWorker / AstrBot<br/>JSON 会话 · SQLite WAL（只读）"]
   end
 
   subgraph Engine["Rust 本机核心引擎（Tauri v2）"]
@@ -84,6 +85,7 @@ flowchart LR
   B2 --> C2
   B3 --> C1
   B4 --> C1
+  A5 --> B1
   C3 --> B5
 ```
 
@@ -92,7 +94,7 @@ flowchart LR
 ## 🗂️ 支持的 Agent 与会话位置
 
 <details open>
-<summary><b>查看全部 13 种 Agent 的本地扫描路径与环境变量覆盖规则</b> <sub>（点击折叠 / 展开）</sub></summary>
+<summary><b>查看全部 16 种 Agent 的本地扫描路径与环境变量覆盖规则</b> <sub>（点击折叠 / 展开）</sub></summary>
 
 | Agent | 会话数据位置与环境变量覆盖 |
 | --- | --- |
@@ -111,6 +113,7 @@ flowchart LR
 | **Grok Build** | `~/.grok/sessions`、`~/.grok/archived_sessions`，可用 `GROK_HOME`（兼容 `GROK_CONFIG_DIR`）覆盖 |
 | **Halo** | `HALO_DATA_DIR` 或 `~/.halo`（开发态 `~/.halo-dev`）下的 `spaces-index.json`；各 space 的 `.halo/conversations/{id}.json` 与 `{id}.thoughts.json`（临时 space 为 `conversations/`）。**仅支持浏览与检索，不支持删除** |
 | **WeWorker** | `~/.weworker/works.db`（`works` / `projects` / `messages` 表）与 `archived-works.json`，可用 `WEWORKER_HOME` 覆盖。**仅支持浏览与检索，不支持删除** |
+| **AstrBot** | `ASTRBOT_ROOT/data/data_v4.db`，或桌面版 `~/.astrbot/data/`、源码目录 `~/AstrBot/data/`。兼容旧版 `conversations` 单表与新版 `conversations_v3` + `conversation_events` 事件表（只读打开，含 WAL）。**仅支持浏览与检索，不支持删除** |
 
 </details>
 
