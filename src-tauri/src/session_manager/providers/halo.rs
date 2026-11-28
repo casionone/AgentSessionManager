@@ -80,7 +80,31 @@ fn read_json_bounded(path: &Path, limit: u64) -> Result<Value, String> {
         .map_err(|error| format!("Halo 文件损坏 {}：{error}", path.display()))
 }
 
+fn insert_space(spaces: &mut HashMap<String, (String, PathBuf, bool)>, id: &str, entry: &Value) {
+    let Some(raw_path) = entry.get("path").and_then(Value::as_str) else {
+        return;
+    };
+    if !is_safe_session_id(id) || raw_path.trim().is_empty() {
+        return;
+    }
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| path_basename(raw_path).unwrap_or_else(|| id.to_string()));
+    let is_temp = entry
+        .get("isTemp")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    spaces.insert(id.to_string(), (name, PathBuf::from(raw_path), is_temp));
+}
+
 /// 从 spaces-index.json 读取 space id → (name, path, isTemp) 映射。
+///
+/// Halo 不同版本有两种布局，必须都兼容：
+/// - 对象：`{ "spaces": { "<id>": { "path": ..., "name": ... } } }`（当前版本）
+/// - 数组：`{ "spaces": [ { "id": ..., "path": ... } ] }`（早期版本）
 fn load_spaces() -> HashMap<String, (String, PathBuf, bool)> {
     let path = spaces_index_path();
     let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -96,35 +120,30 @@ fn load_spaces() -> HashMap<String, (String, PathBuf, bool)> {
             return HashMap::new();
         }
     };
-    let entries = value
-        .get("spaces")
-        .or_else(|| value.get("records"))
-        .and_then(Value::as_array);
-    let Some(entries) = entries else {
+    parse_spaces(&value)
+}
+
+/// 解析 spaces 容器，同时兼容对象与数组两种布局。
+fn parse_spaces(value: &Value) -> HashMap<String, (String, PathBuf, bool)> {
+    let Some(container) = value.get("spaces").or_else(|| value.get("records")) else {
         return HashMap::new();
     };
     let mut spaces = HashMap::new();
-    for entry in entries {
-        let Some(id) = entry.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(raw_path) = entry.get("path").and_then(Value::as_str) else {
-            continue;
-        };
-        if !is_safe_session_id(id) || raw_path.trim().is_empty() {
-            continue;
+    match container {
+        Value::Object(entries) => {
+            for (id, entry) in entries {
+                insert_space(&mut spaces, id, entry);
+            }
         }
-        let name = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| path_basename(raw_path).unwrap_or_else(|| id.to_string()));
-        let is_temp = entry
-            .get("isTemp")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        spaces.insert(id.to_string(), (name, PathBuf::from(raw_path), is_temp));
+        Value::Array(entries) => {
+            for entry in entries {
+                let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                insert_space(&mut spaces, id, entry);
+            }
+        }
+        _ => return HashMap::new(),
     }
     spaces
 }
@@ -344,6 +363,30 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
                 if let Some(block) = thought_to_block(thought, &format!("thoughts/{index}")) {
                     blocks.push(block);
                 }
+                // Halo 当前版本把工具执行结果内嵌在 tool_use.toolResult 中，
+                // 而不是单独的 tool_result thought，需要一并还原成 ToolResult。
+                if thought.get("type").and_then(Value::as_str) == Some("tool_use") {
+                    if let Some(result) = thought.get("toolResult") {
+                        let call_id = thought
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let output = result
+                            .get("output")
+                            .and_then(Value::as_str)
+                            .or_else(|| result.as_str())
+                            .unwrap_or_default();
+                        if !output.trim().is_empty() {
+                            let status =
+                                if result.get("isError").and_then(Value::as_bool) == Some(true) {
+                                    ToolStatus::Error
+                                } else {
+                                    ToolStatus::Success
+                                };
+                            blocks.push(tool_result_block(call_id, status, output, || None));
+                        }
+                    }
+                }
             }
         }
         if let Some(tool_calls) = message.get("toolCalls") {
@@ -420,6 +463,43 @@ mod tests {
             conversations_dir(space, true),
             Path::new("/spaces/abc/conversations")
         );
+    }
+
+    #[test]
+    fn parses_spaces_index_as_object() {
+        // 当前 Halo 版本：spaces 是以 id 为 key 的对象。
+        let value = json!({
+            "version": 3,
+            "spaces": {
+                "8ce64dec-d58d-46a1-8b99-9615ada0e059": {
+                    "path": "/Users/xiachen/.halo/spaces/8ce64dec-d58d-46a1-8b99-9615ada0e059",
+                    "name": "ai-projects",
+                    "workingDir": "/Users/xiachen/ai-projects"
+                }
+            }
+        });
+        let spaces = parse_spaces(&value);
+        assert_eq!(spaces.len(), 1);
+        let (name, path, is_temp) = &spaces["8ce64dec-d58d-46a1-8b99-9615ada0e059"];
+        assert_eq!(name, "ai-projects");
+        assert_eq!(
+            path,
+            Path::new("/Users/xiachen/.halo/spaces/8ce64dec-d58d-46a1-8b99-9615ada0e059")
+        );
+        assert!(!is_temp);
+    }
+
+    #[test]
+    fn parses_spaces_index_as_array() {
+        let value = json!({
+            "spaces": [
+                { "id": "abc-123", "path": "/spaces/abc", "name": "legacy", "isTemp": true }
+            ]
+        });
+        let spaces = parse_spaces(&value);
+        assert_eq!(spaces.len(), 1);
+        assert_eq!(spaces["abc-123"].0, "legacy");
+        assert!(spaces["abc-123"].2);
     }
 
     #[test]
