@@ -89,19 +89,27 @@ fn read_archived_ids() -> HashSet<String> {
         .collect()
 }
 
-fn open_readonly() -> Result<Connection, String> {
+/// 打开只读连接的失败原因。区分「未安装 WeWorker」与真实读取故障：
+/// 前者是预期内的缺失，扫描期静默跳过（不产生"扫描未完整完成"提示）；
+/// 后者（权限、损坏等）仍照常上报，避免掩盖真正的问题。
+enum OpenError {
+    Missing,
+    Other(String),
+}
+
+fn open_readonly() -> Result<Connection, OpenError> {
     let path = database_path();
     if !path.is_file() {
-        return Err(format!("WeWorker 数据库不存在：{}", path.display()));
+        return Err(OpenError::Missing);
     }
     let connection = Connection::open_with_flags(
         &path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|error| format!("无法打开 WeWorker 数据库：{error}"))?;
+    .map_err(|error| OpenError::Other(format!("无法打开 WeWorker 数据库：{error}")))?;
     connection
         .busy_timeout(Duration::from_secs(2))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| OpenError::Other(error.to_string()))?;
     Ok(connection)
 }
 
@@ -112,7 +120,9 @@ pub fn session_roots() -> Vec<PathBuf> {
 pub fn scan_sessions() -> Vec<SessionMeta> {
     let connection = match open_readonly() {
         Ok(connection) => connection,
-        Err(error) => {
+        // 未安装 WeWorker 属预期情况：静默跳过，不打扰用户。
+        Err(OpenError::Missing) => return Vec::new(),
+        Err(OpenError::Other(error)) => {
             super::utils::scan_warning(error);
             return Vec::new();
         }
@@ -406,6 +416,27 @@ mod tests {
         let source = source_reference("work-123");
         assert_eq!(work_id_from_source(&source).as_deref(), Some("work-123"));
         assert!(work_id_from_source("sqlite-zcode:work-123").is_none());
+    }
+
+    #[test]
+    fn missing_database_is_silent_not_a_warning() {
+        // 未安装 WeWorker 时，扫描必须静默：既不报错也不产生 warning。
+        // 若本机恰好装了 WeWorker（有库），此项只验证 open_readonly 能成功。
+        if !database_path().is_file() {
+            assert!(matches!(open_readonly(), Err(OpenError::Missing)));
+            let (sessions, warnings) =
+                crate::session_manager::providers::utils::scan_with_diagnostics(
+                    "weworker",
+                    super::scan_sessions,
+                );
+            assert!(sessions.is_empty());
+            assert!(
+                warnings.is_empty(),
+                "数据库缺失不应产生扫描警告：{warnings:?}"
+            );
+        } else {
+            assert!(open_readonly().is_ok());
+        }
     }
 
     #[test]
