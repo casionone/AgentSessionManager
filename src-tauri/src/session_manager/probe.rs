@@ -151,11 +151,12 @@ fn install_candidates(name: &str) -> Vec<String> {
         }
     }
     #[cfg(windows)]
-    for base in [dirs::config_dir(), dirs::data_local_dir()] {
-        if let Some(base) = base {
-            for n in &names {
-                push(base.join(n));
-            }
+    for base in [dirs::config_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+    {
+        for n in &names {
+            push(base.join(n));
         }
     }
     paths.retain(|path| std::path::Path::new(path).exists());
