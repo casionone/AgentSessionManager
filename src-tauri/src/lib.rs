@@ -540,6 +540,75 @@ async fn get_session_tags(
     Ok(session_manager::tagging::SessionTags::from_meta(&meta))
 }
 
+/// 读取模型配置（M1）。文件不存在时返回默认空配置。
+#[tauri::command]
+async fn list_model_settings() -> Result<session_manager::llm::ModelSettings, String> {
+    session_manager::llm::load_settings()
+}
+
+/// 保存模型配置（M1）。原子写盘，`api_key` 仅存本地配置文件。
+#[tauri::command]
+async fn save_model_settings(settings: session_manager::llm::ModelSettings) -> Result<(), String> {
+    session_manager::llm::save_settings(&settings)
+}
+
+/// 测试模型连接：发一条极短消息验证端点与密钥，返回回复文本。
+#[tauri::command]
+async fn ping_model(config: session_manager::llm::ModelConfig) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::llm::ping(&config))
+        .await
+        .map_err(|error| format!("测试模型连接失败：{error}"))?
+}
+
+/// 对一条会话做语义打标（M3），需模型配置且已显式启用。
+#[tauri::command]
+async fn tag_session_with_model(
+    meta: session_manager::SessionMeta,
+) -> Result<session_manager::tagging_pipeline::TagOutcome, String> {
+    let config = require_tagging_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::tagging_pipeline::tag_session(&meta, &config)
+    })
+    .await
+    .map_err(|error| format!("打标失败：{error}"))
+}
+
+/// 批量语义打标（M3）。逐条调用模型，进度经 `onProgress` 回调。
+#[tauri::command]
+async fn tag_sessions_with_model(
+    metas: Vec<session_manager::SessionMeta>,
+) -> Result<Vec<session_manager::tagging_pipeline::TagOutcome>, String> {
+    let config = require_tagging_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut outcomes = Vec::with_capacity(metas.len());
+        for meta in &metas {
+            outcomes.push(session_manager::tagging_pipeline::tag_session(
+                meta, &config,
+            ));
+        }
+        outcomes
+    })
+    .await
+    .map_err(|error| format!("批量打标失败：{error}"))
+}
+
+/// 取当前启用的打标模型；未配置或未启用则报错（默认关闭，显式授权后才可用）。
+fn require_tagging_model() -> Result<session_manager::llm::ModelConfig, String> {
+    let settings = session_manager::llm::load_settings()?;
+    if !settings.tagging_enabled {
+        return Err("语义打标未启用：请先在设置中开启并配置模型".into());
+    }
+    let index = settings
+        .tagging_model_index
+        .ok_or_else(|| "未选择打标使用的模型".to_string())?;
+    let config = settings
+        .models
+        .get(index)
+        .ok_or_else(|| "打标模型配置不存在".to_string())?
+        .clone();
+    Ok(config)
+}
+
 #[tauri::command]
 fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
     let theme = match theme.as_str() {
@@ -636,6 +705,11 @@ pub fn run() {
             save_markdown_export,
             save_zip_export,
             get_session_tags,
+            list_model_settings,
+            save_model_settings,
+            ping_model,
+            tag_session_with_model,
+            tag_sessions_with_model,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

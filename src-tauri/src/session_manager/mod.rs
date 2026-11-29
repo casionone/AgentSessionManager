@@ -4,11 +4,13 @@ pub mod content;
 mod deletion;
 pub mod descriptor;
 pub mod export;
+pub mod llm;
 pub mod model;
 pub mod probe;
 pub mod providers;
 pub mod search_index;
 pub mod tagging;
+pub mod tagging_pipeline;
 pub mod wire;
 
 pub use model::SessionMessage;

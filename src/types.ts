@@ -351,3 +351,31 @@ export interface ArchiveEntry {
   content: string;
 }
 
+/**
+ * 模型端点配置（M1）。与后端 `session_manager::llm::ModelConfig` 对应。
+ */
+export interface ModelConfig {
+  name?: string;
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+}
+
+/**
+ * 模型配置集合（M1）。与后端 `session_manager::llm::ModelSettings` 对应。
+ */
+export interface ModelSettings {
+  models?: ModelConfig[];
+  taggingEnabled?: boolean;
+  taggingModelIndex?: number;
+}
+
+/**
+ * 单条会话语义打标结果（M3）。与后端 `tagging_pipeline::TagOutcome` 对应。
+ */
+export interface TagOutcome {
+  sessionId: string;
+  tags?: SessionTags;
+  error?: string;
+}
+

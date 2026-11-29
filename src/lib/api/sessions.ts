@@ -6,11 +6,14 @@ import type {
   CustomSource,
   CustomSourceConfig,
   ImageRef,
+  ModelConfig,
+  ModelSettings,
   ProbeReport,
   SessionIndexStatus,
   SessionMessage,
   SessionMeta,
   SessionTags,
+  TagOutcome,
   TurnIndex,
 } from "@/types";
 
@@ -384,6 +387,31 @@ export const sessionsApi = {
   /** 生成指定会话的结构化元数据标签（M2，无需模型）。 */
   async getSessionTags(meta: SessionMeta): Promise<SessionTags> {
     return await invoke<SessionTags>("get_session_tags", { meta });
+  },
+
+  /** 读取模型配置（M1）。 */
+  async listModelSettings(): Promise<ModelSettings> {
+    return await invoke<ModelSettings>("list_model_settings");
+  },
+
+  /** 保存模型配置（M1）。 */
+  async saveModelSettings(settings: ModelSettings): Promise<void> {
+    await invoke("save_model_settings", { settings });
+  },
+
+  /** 测试模型连接（M1），返回回复文本。 */
+  async pingModel(config: ModelConfig): Promise<string> {
+    return await invoke<string>("ping_model", { config });
+  },
+
+  /** 单条会话语义打标（M3）。 */
+  async tagSession(meta: SessionMeta): Promise<TagOutcome> {
+    return await invoke<TagOutcome>("tag_session_with_model", { meta });
+  },
+
+  /** 批量会话语义打标（M3）。 */
+  async tagSessions(metas: SessionMeta[]): Promise<TagOutcome[]> {
+    return await invoke<TagOutcome[]>("tag_sessions_with_model", { metas });
   },
 
   /** 探测本机路径能否作为第三方 Agent 的只读会话源。 */

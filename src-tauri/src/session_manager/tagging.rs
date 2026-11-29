@@ -104,7 +104,7 @@ fn project_from_dir(dir: Option<&str>) -> Option<String> {
 }
 
 /// 推断会话类型：有父会话归属即子会话，否则主会话。
-fn session_kind(meta: &SessionMeta) -> Option<SessionKind> {
+pub(crate) fn session_kind(meta: &SessionMeta) -> Option<SessionKind> {
     if meta.residual {
         return Some(SessionKind::Subsession);
     }
