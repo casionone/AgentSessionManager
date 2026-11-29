@@ -9,6 +9,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Crosshair,
+  FileArchive,
   FileSearch,
   FolderOpen,
   MessageSquare,
@@ -85,6 +86,8 @@ interface SessionListSidebarProps {
   scanWarnings: string[];
   onRescan: () => void;
   onOpenCustomSources: () => void;
+  onExportAll?: () => void;
+  isExportingAll?: boolean;
   customProviderIds: string[];
   deletableFilteredSessions: SessionMeta[];
   selectedDeletableSessions: SessionMeta[];
@@ -150,6 +153,8 @@ export function SessionListSidebar({
   scanWarnings,
   onRescan,
   onOpenCustomSources,
+  onExportAll,
+  isExportingAll = false,
   customProviderIds,
   deletableFilteredSessions,
   selectedDeletableSessions,
@@ -541,6 +546,42 @@ export function SessionListSidebar({
             })}
           </TooltipContent>
         </Tooltip>
+        {onExportAll && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="asm-list-tool-button"
+                aria-label={
+                  isExportingAll
+                    ? t("sessionManager.exportingAll", {
+                        defaultValue: "正在导出全部会话",
+                      })
+                    : t("sessionManager.exportAll", {
+                        defaultValue: "导出全部会话为压缩包",
+                      })
+                }
+                onClick={onExportAll}
+                disabled={isExportingAll}
+              >
+                <FileArchive
+                  className={`size-3.5 ${isExportingAll ? "animate-pulse" : ""}`}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {isExportingAll
+                ? t("sessionManager.exportingAll", {
+                    defaultValue: "正在导出全部会话",
+                  })
+                : t("sessionManager.exportAll", {
+                    defaultValue: "导出全部会话为压缩包",
+                  })}
+            </TooltipContent>
+          </Tooltip>
+        )}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

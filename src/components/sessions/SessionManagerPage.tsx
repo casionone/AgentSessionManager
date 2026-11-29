@@ -36,6 +36,8 @@ import { AppLaunchSplash, useAppLaunchSplash } from "./AppLaunchSplash";
 import { AppTitleBar } from "./AppTitleBar";
 import { CustomSourceDialog } from "./CustomSourceDialog";
 import { SessionListSidebar } from "./SessionListSidebar";
+import { buildExportAllEntries } from "./exportAllSessions";
+import { useReaderT } from "./reader/i18n";
 import {
   SessionDetailPane,
   type PendingSnippetJump,
@@ -186,6 +188,7 @@ const filterSetToAllowedValues = (
 
 export function SessionManagerPage({ appId }: { appId: string }) {
   const { t } = useTranslation();
+  const rt = useReaderT();
   const { resolvedTheme, setTheme } = useTheme();
   const queryClient = useQueryClient();
   const {
@@ -212,6 +215,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   );
   const [selectionMode, setSelectionMode] = useState(false);
   const [customSourcesOpen, setCustomSourcesOpen] = useState(false);
+  const [isExportingAll, setIsExportingAll] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
     useState<AvailableUpdate | null>(null);
 
@@ -809,6 +813,68 @@ export function SessionManagerPage({ appId }: { appId: string }) {
     [t],
   );
 
+  const handleExportAll = useCallback(async () => {
+    if (isExportingAll) return;
+    if (sessions.length === 0) {
+      toast.error(
+        t("sessionManager.exportAllEmpty", {
+          defaultValue: "没有可导出的会话",
+        }),
+      );
+      return;
+    }
+    setIsExportingAll(true);
+    try {
+      const { entries, skipped } = await buildExportAllEntries(
+        sessions,
+        { t, rt },
+        (done, total) => {
+          // 进度仅用于长任务的心跳提示，避免频繁 toast 干扰。
+          if (done === total || done % 20 === 0) {
+            toast.info(
+              t("sessionManager.exportAllProgress", {
+                defaultValue: "正在导出会话 {{done}}/{{total}}",
+                done,
+                total,
+              }),
+              { id: "export-all-progress" },
+            );
+          }
+        },
+      );
+      if (entries.length === 0) {
+        toast.error(
+          t("sessionManager.exportAllFailed", {
+            defaultValue: "导出失败：没有成功渲染的会话",
+          }),
+        );
+        return;
+      }
+      const saved = await sessionsApi.saveZipExport(
+        `agent-sessions-${new Date().toISOString().slice(0, 10)}.zip`,
+        entries,
+      );
+      if (saved) {
+        toast.success(
+          t("sessionManager.exportAllDone", {
+            defaultValue: "已导出 {{count}} 个会话{{skipped}}",
+            count: entries.length,
+            skipped: skipped > 0 ? `，跳过 ${skipped} 个` : "",
+          }),
+        );
+      }
+    } catch (error) {
+      toast.error(
+        t("sessionManager.exportAllError", {
+          defaultValue: "导出全部会话失败：{{error}}",
+          error: extractErrorMessage(error),
+        }),
+      );
+    } finally {
+      setIsExportingAll(false);
+    }
+  }, [isExportingAll, sessions, t, rt]);
+
   const handleSelectSnippet = useCallback(
     (sessionKey: string, transcriptIndex: number) => {
       setSelectedKey(sessionKey);
@@ -1345,6 +1411,8 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                 scanWarnings={scanWarnings}
                 onRescan={() => void handleRescan()}
                 onOpenCustomSources={() => setCustomSourcesOpen(true)}
+                onExportAll={() => void handleExportAll()}
+                isExportingAll={isExportingAll}
                 customProviderIds={customProviderIds}
                 deletableFilteredSessions={deletableFilteredSessions}
                 selectedDeletableSessions={selectedDeletableSessions}

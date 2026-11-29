@@ -315,3 +315,39 @@ export interface ContentSearchResult {
 }
 
 export type SessionContentSearchResult = ContentSearchResult;
+
+/**
+ * 会话结构化元数据标签（M2，无需模型）。
+ * 与后端 `session_manager::tagging` 字段一一对应。
+ */
+export type SessionKind = "primary" | "subsession";
+
+export interface StructuredTags {
+  agent: string;
+  project?: string;
+  kind?: SessionKind;
+  archived?: boolean;
+  cleanupPending?: boolean;
+}
+
+export interface SemanticTags {
+  domains?: string[];
+  taskTypes?: string[];
+  oneLine?: string;
+  confidence?: number;
+}
+
+export interface SessionTags {
+  structured: StructuredTags;
+  semantic?: SemanticTags;
+}
+
+/**
+ * 全量导出压缩包条目（M4）。
+ * 与后端 `session_manager::archive::ArchiveEntry` 字段一一对应。
+ */
+export interface ArchiveEntry {
+  path: string;
+  content: string;
+}
+

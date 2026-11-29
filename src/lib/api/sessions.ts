@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  ArchiveEntry,
   ContentRef,
   ContentSearchResult,
   CustomSource,
@@ -9,6 +10,7 @@ import type {
   SessionIndexStatus,
   SessionMessage,
   SessionMeta,
+  SessionTags,
   TurnIndex,
 } from "@/types";
 
@@ -361,6 +363,27 @@ export const sessionsApi = {
       defaultDir,
       content,
     });
+  },
+
+  /**
+   * 全量导出压缩包：把一组 `(path, content)` 条目打包成 zip 并弹系统保存面板。
+   * `path` 必须为 zip 内相对路径（后端会拒绝越界与绝对路径）。
+   */
+  async saveZipExport(
+    defaultFilename: string,
+    entries: ArchiveEntry[],
+    defaultDir?: string,
+  ): Promise<string | null> {
+    return await invoke<string | null>("save_zip_export", {
+      defaultFilename,
+      defaultDir,
+      entries,
+    });
+  },
+
+  /** 生成指定会话的结构化元数据标签（M2，无需模型）。 */
+  async getSessionTags(meta: SessionMeta): Promise<SessionTags> {
+    return await invoke<SessionTags>("get_session_tags", { meta });
   },
 
   /** 探测本机路径能否作为第三方 Agent 的只读会话源。 */

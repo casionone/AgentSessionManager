@@ -40,6 +40,8 @@ sys-locale = "0.3"
 tempfile = "3"
 tauri-plugin-opener = "2"
 zstd = "0.13"
+# 全量导出压缩包：纯 Rust 实现、无系统 zip 工具依赖，跨平台一致。
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"

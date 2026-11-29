@@ -503,6 +503,43 @@ async fn save_markdown_export(
     .map_err(|error| format!("导出会话失败：{error}"))?
 }
 
+/// 全量导出压缩包：前端遍历会话生成 Markdown 后，把 `(相对路径, 内容)` 条目打包成
+/// zip 并弹系统保存面板。条目路径必须为 zip 内相对路径，后端会拒绝越界（`..`）与绝对路径。
+#[tauri::command]
+async fn save_zip_export(
+    window: tauri::WebviewWindow,
+    #[allow(non_snake_case)] defaultFilename: String,
+    #[allow(non_snake_case)] defaultDir: Option<String>,
+    entries: Vec<session_manager::archive::ArchiveEntry>,
+) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    let owner_hwnd = window.hwnd().map(|hwnd| hwnd.0 as usize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let owner_hwnd = {
+        let _ = &window;
+        0usize
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::archive::save_zip_with_dialog(
+            owner_hwnd,
+            &defaultFilename,
+            defaultDir.as_deref(),
+            &entries,
+        )
+    })
+    .await
+    .map_err(|error| format!("导出压缩包失败：{error}"))?
+}
+
+/// 生成指定会话的结构化元数据标签（M2，无需模型）。
+#[tauri::command]
+async fn get_session_tags(
+    meta: session_manager::SessionMeta,
+) -> Result<session_manager::tagging::SessionTags, String> {
+    Ok(session_manager::tagging::SessionTags::from_meta(&meta))
+}
+
 #[tauri::command]
 fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
     let theme = match theme.as_str() {
@@ -597,6 +634,8 @@ pub fn run() {
             open_external_url,
             reveal_session_path,
             save_markdown_export,
+            save_zip_export,
+            get_session_tags,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

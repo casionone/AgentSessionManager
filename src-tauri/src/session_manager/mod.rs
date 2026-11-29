@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod cache;
 pub mod content;
 mod deletion;
@@ -7,6 +8,7 @@ pub mod model;
 pub mod probe;
 pub mod providers;
 pub mod search_index;
+pub mod tagging;
 pub mod wire;
 
 pub use model::SessionMessage;
