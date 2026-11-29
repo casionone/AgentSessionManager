@@ -22,6 +22,7 @@ import {
   Hash,
   MessageSquare,
   RefreshCw,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 
@@ -37,7 +38,7 @@ import { isMac } from "@/lib/platform";
 import { clearSessionImageCache } from "@/lib/query/sessions";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import type { SessionMessage, SessionMeta } from "@/types";
+import type { SemanticTags, SessionMessage, SessionMeta } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAgentReaderStyle } from "./reader/agentStyles";
 import { ReaderContext, type ReaderContextValue } from "./reader/context";
@@ -268,6 +269,8 @@ export function SessionDetailPane({
   const [searchNavNonce, setSearchNavNonce] = useState(0);
   const [outlineOpen, setOutlineOpen] = useState(readInitialOutlineOpen);
   const [atBottom, setAtBottom] = useState(true);
+  const [semanticTags, setSemanticTags] = useState<SemanticTags | null>(null);
+  const [isTagging, setIsTagging] = useState(false);
 
   useEffect(() => {
     try {
@@ -656,6 +659,7 @@ export function SessionDetailPane({
     setDetailSearchOpen(false);
     setDetailSearchQuery("");
     setActiveMatchCursor(0);
+    setSemanticTags(null);
 
     const rememberedTop = selectedKey
       ? (scrollMemoryRef.current.get(selectedKey) ?? 0)
@@ -1031,6 +1035,36 @@ export function SessionDetailPane({
     t,
   ]);
 
+  const handleTagSession = useCallback(async () => {
+    if (!selectedSession || isTagging) return;
+    setIsTagging(true);
+    try {
+      const outcome = await sessionsApi.tagSession(selectedSession);
+      if (outcome.error || !outcome.tags?.semantic) {
+        toast.error(
+          t("sessionManager.tagFailed", {
+            defaultValue: "打标失败：{{error}}",
+            error: outcome.error ?? "模型未返回有效标签",
+          }),
+        );
+        return;
+      }
+      setSemanticTags(outcome.tags.semantic);
+      toast.success(
+        t("sessionManager.tagDone", { defaultValue: "已完成语义打标" }),
+      );
+    } catch (error) {
+      toast.error(
+        t("sessionManager.tagFailed", {
+          defaultValue: "打标失败：{{error}}",
+          error: extractErrorMessage(error),
+        }),
+      );
+    } finally {
+      setIsTagging(false);
+    }
+  }, [isTagging, selectedSession, t]);
+
   const handleScrollContainerScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
       const el = event.currentTarget;
@@ -1336,6 +1370,8 @@ export function SessionDetailPane({
           onToggleExpandAllTimelines={handleToggleExpandAllTimelines}
           onCopyMarkdown={handleCopyMarkdown}
           onExportMarkdown={() => void handleExportMarkdown()}
+          onTagSession={() => void handleTagSession()}
+          isTagging={isTagging}
           onToggleDetailSearch={handleToggleDetailSearch}
           onToggleOutline={handleToggleOutline}
         />
@@ -1645,6 +1681,25 @@ export function SessionDetailPane({
                   </span>
                 )}
               </div>
+
+              {semanticTags && (
+                <div className="asm-detail-meta">
+                  {semanticTags.oneLine && (
+                    <span className="asm-chip">{semanticTags.oneLine}</span>
+                  )}
+                  {semanticTags.domains?.map((domain, index) => (
+                    <span key={`domain-${index}`} className="asm-chip">
+                      <Sparkles className="size-3" />
+                      {domain}
+                    </span>
+                  ))}
+                  {semanticTags.taskTypes?.map((taskType, index) => (
+                    <span key={`task-${index}`} className="asm-chip">
+                      {taskType}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {detailSearchOpen && (

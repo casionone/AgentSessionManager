@@ -35,6 +35,7 @@ import { useTheme } from "@/components/theme-provider";
 import { AppLaunchSplash, useAppLaunchSplash } from "./AppLaunchSplash";
 import { AppTitleBar } from "./AppTitleBar";
 import { CustomSourceDialog } from "./CustomSourceDialog";
+import { ModelSettingsDialog } from "./ModelSettingsDialog";
 import { SessionListSidebar } from "./SessionListSidebar";
 import { buildExportAllEntries } from "./exportAllSessions";
 import { useReaderT } from "./reader/i18n";
@@ -215,6 +216,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   );
   const [selectionMode, setSelectionMode] = useState(false);
   const [customSourcesOpen, setCustomSourcesOpen] = useState(false);
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [isExportingAll, setIsExportingAll] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
     useState<AvailableUpdate | null>(null);
@@ -1346,6 +1348,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
             resolvedTheme={resolvedTheme}
             onSetTheme={setTheme}
             onOpenUrl={handleOpenUrl}
+            onOpenModelSettings={() => setModelSettingsOpen(true)}
           />
 
           <div className="asm-dashboard">
@@ -1529,6 +1532,11 @@ export function SessionManagerPage({ appId }: { appId: string }) {
           open={customSourcesOpen}
           onOpenChange={setCustomSourcesOpen}
           onChanged={() => void handleRescan()}
+        />
+
+        <ModelSettingsDialog
+          open={modelSettingsOpen}
+          onOpenChange={setModelSettingsOpen}
         />
       </div>
     </TooltipProvider>
