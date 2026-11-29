@@ -51,6 +51,7 @@ export function CustomSourceDialog({
   const [report, setReport] = useState<ProbeReport | null>(null);
   const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [writable, setWritable] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const sourcesQuery = useQuery({
@@ -67,6 +68,7 @@ export function CustomSourceDialog({
       setReport(null);
       setProbing(false);
       setSaving(false);
+      setWritable(false);
     }
   }, [open]);
 
@@ -114,6 +116,7 @@ export function CustomSourceDialog({
       sqlite: report.sqlite ?? null,
       confidence: report.confidence,
       enabled: true,
+      writable,
     };
     try {
       await sessionsApi.saveCustomSource(source);
@@ -132,7 +135,7 @@ export function CustomSourceDialog({
     } finally {
       setSaving(false);
     }
-  }, [refresh, report, saving, t]);
+  }, [refresh, report, saving, t, writable]);
 
   const handleToggle = useCallback(
     async (source: CustomSource) => {
@@ -147,6 +150,31 @@ export function CustomSourceDialog({
       }
     },
     [refresh],
+  );
+
+  const handleWritableChange = useCallback(
+    async (source: CustomSource, nextWritable: boolean) => {
+      if (nextWritable) {
+        const confirmed = window.confirm(
+          t("sessionManager.exploreWritableConfirm", {
+            defaultValue:
+              "将「{{name}}」改为可写来源后，可以在本管理器中删除它的会话，操作不可撤销。请先完全退出该 Agent。确认继续？",
+            name: source.name,
+          }),
+        );
+        if (!confirmed) return;
+      }
+      try {
+        await sessionsApi.saveCustomSource({
+          ...source,
+          writable: nextWritable,
+        });
+        await refresh();
+      } catch (cause) {
+        setError(extractErrorMessage(cause));
+      }
+    },
+    [refresh, t],
   );
 
   const handleRemove = useCallback(
@@ -188,7 +216,7 @@ export function CustomSourceDialog({
           <DialogDescription>
             {t("sessionManager.exploreAgentDescription", {
               defaultValue:
-                "输入组件名、本机安装路径或代码仓库地址，探测其会话数据并以只读方式接入。探测不会修改原工具的任何文件。",
+                "输入组件名、本机安装路径或代码仓库地址，探测其会话数据。探测本身不会修改原工具的任何文件；保存时可选择只读或可写接入。",
             })}
           </DialogDescription>
         </DialogHeader>
@@ -385,9 +413,32 @@ export function CustomSourceDialog({
                     ))}
                   </ul>
                 )}
-                <div className="flex items-center gap-2">
+                <label className="flex items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2">
+                  <Checkbox
+                    checked={writable}
+                    className="mt-0.5"
+                    aria-label={t("sessionManager.exploreWritableToggle", {
+                      defaultValue: "添加为可写来源（允许删除会话）",
+                    })}
+                    onCheckedChange={(checked) => setWritable(checked === true)}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-fg-1">
+                      {t("sessionManager.exploreWritableToggle", {
+                        defaultValue: "添加为可写来源（允许删除会话）",
+                      })}
+                    </span>
+                    <span className="block text-xs text-fg-3">
+                      {t("sessionManager.exploreWritableWarning", {
+                        defaultValue:
+                          "可写来源会直接修改原工具的数据，请先退出该 Agent；删除不可撤销。SQLite 来源会删除会话与消息记录。",
+                      })}
+                    </span>
+                  </span>
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    variant="default"
+                    variant={writable ? "outline" : "default"}
                     size="compact"
                     disabled={
                       saving ||
@@ -401,14 +452,23 @@ export function CustomSourceDialog({
                     ) : (
                       <Plus className="size-3.5" />
                     )}
-                    {t("sessionManager.exploreSaveButton", {
-                      defaultValue: "添加为只读来源",
-                    })}
+                    {writable
+                      ? t("sessionManager.exploreSaveWritableButton", {
+                          defaultValue: "添加为可写来源",
+                        })
+                      : t("sessionManager.exploreSaveButton", {
+                          defaultValue: "添加为只读来源",
+                        })}
                   </Button>
                   <span className="text-xs text-fg-3">
-                    {t("sessionManager.exploreReadOnlyHint", {
-                      defaultValue: "添加后仅可浏览与检索，不支持删除",
-                    })}
+                    {writable
+                      ? t("sessionManager.exploreWritableHint", {
+                          defaultValue:
+                            "添加后可在管理器中删除该来源的会话，请确认原 Agent 已退出",
+                        })
+                      : t("sessionManager.exploreReadOnlyHint", {
+                          defaultValue: "添加后仅可浏览与检索，不支持删除",
+                        })}
                   </span>
                 </div>
               </div>
@@ -439,9 +499,38 @@ export function CustomSourceDialog({
                       })}
                       onCheckedChange={() => void handleToggle(source)}
                     />
+                    <Checkbox
+                      checked={Boolean(source.writable)}
+                      title={t("sessionManager.exploreWritableToggle", {
+                        defaultValue: "添加为可写来源（允许删除会话）",
+                      })}
+                      aria-label={t("sessionManager.exploreSetWritable", {
+                        defaultValue: "将 {{name}} 设为可写来源",
+                        name: source.name,
+                      })}
+                      onCheckedChange={(checked) =>
+                        void handleWritableChange(source, checked === true)
+                      }
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-medium text-fg-1">
                         {source.name}
+                        <span
+                          className={cn(
+                            "ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-normal",
+                            source.writable
+                              ? "bg-warning-soft text-warning-text"
+                              : "bg-success/10 text-success-text",
+                          )}
+                        >
+                          {source.writable
+                            ? t("sessionManager.exploreWritableBadge", {
+                                defaultValue: "可写",
+                              })
+                            : t("sessionManager.exploreReadonlyBadge", {
+                                defaultValue: "只读",
+                              })}
+                        </span>
                         <span className="ml-2 font-normal text-fg-3">
                           #{source.id}
                         </span>

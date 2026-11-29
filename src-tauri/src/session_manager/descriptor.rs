@@ -1,8 +1,8 @@
 //! 第三方 Agent 会话源的声明式描述（descriptor）。
 //!
 //! descriptor 由「探索/探测」功能自动生成，描述某个目录下会话数据的
-//! 布局与字段映射，供通用只读解析器 `providers/custom.rs` 使用。
-//! 它不修改被探测工具的任何原始数据，仅记录「如何读取」。
+//! 布局与字段映射，供通用解析器 `providers/custom.rs` 使用。
+//! 默认只读，仅记录「如何读取」；用户显式开启 `writable` 后，才允许在管理器中删除该来源的会话。
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -83,6 +83,10 @@ pub struct CustomSource {
     /// 是否启用（用户可在 UI 关闭而不删除）。
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// 是否为可写来源：开启后允许在本管理器中删除该来源的会话。
+    /// 默认 false，旧配置自动按只读处理。
+    #[serde(default)]
+    pub writable: bool,
 }
 
 fn default_true() -> bool {
@@ -150,6 +154,7 @@ mod tests {
             sqlite: None,
             confidence: 80,
             enabled: true,
+            writable: false,
         };
         let json = serde_json::to_string(&source).unwrap();
         let back: CustomSource = serde_json::from_str(&json).unwrap();

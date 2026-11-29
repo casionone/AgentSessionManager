@@ -229,6 +229,13 @@ export function SessionManagerPage({ appId }: { appId: string }) {
         .map((source) => source.id),
     [customSources],
   );
+  const readonlyCustomProviderIds = useMemo(
+    () =>
+      customSources
+        .filter((source) => source.enabled && !source.writable)
+        .map((source) => source.id),
+    [customSources],
+  );
   useEffect(() => {
     setCustomProviderNames(
       Object.fromEntries(
@@ -899,9 +906,9 @@ export function SessionManagerPage({ appId }: { appId: string }) {
       filteredSessions.filter(
         (session) =>
           Boolean(session.sourcePath) &&
-          !customProviderIds.includes(session.providerId),
+          !readonlyCustomProviderIds.includes(session.providerId),
       ),
-    [customProviderIds, filteredSessions],
+    [readonlyCustomProviderIds, filteredSessions],
   );
 
   const selectedSessions = useMemo(
@@ -939,9 +946,9 @@ export function SessionManagerPage({ appId }: { appId: string }) {
       selectedSessions.filter(
         (session) =>
           Boolean(session.sourcePath) &&
-          !customProviderIds.includes(session.providerId),
+          !readonlyCustomProviderIds.includes(session.providerId),
       ),
-    [customProviderIds, selectedSessions],
+    [readonlyCustomProviderIds, selectedSessions],
   );
 
   useEffect(() => {
@@ -1063,10 +1070,10 @@ export function SessionManagerPage({ appId }: { appId: string }) {
 
   const handleSingleDelete = useCallback(
     (session: SessionMeta) => {
-      if (customProviderIds.includes(session.providerId)) return;
+      if (readonlyCustomProviderIds.includes(session.providerId)) return;
       deletion.openDeleteDialog([session]);
     },
-    [customProviderIds, deletion],
+    [readonlyCustomProviderIds, deletion],
   );
 
   const exitSelectionMode = useCallback(() => {
@@ -1412,7 +1419,9 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                 selectedDeletableCount={selectedDeletableSessions.length}
                 canDeleteSelected={
                   !selectedSession ||
-                  !customProviderIds.includes(selectedSession.providerId)
+                  !readonlyCustomProviderIds.includes(
+                    selectedSession.providerId,
+                  )
                 }
                 isDeleting={deletion.isDeleting}
                 onEnterSelectionMode={() => setSelectionMode(true)}

@@ -688,14 +688,29 @@ fn plan_entry_skips_preflight(item: &SessionMeta) -> Result<bool, String> {
 fn preflight_deletion(plan: &[SessionMeta]) -> Result<(), String> {
     // Halo 的会话文件位于用户 space 目录内，WeWorker / AstrBot 的会话位于共享数据库。
     // 这些 provider 是只读接入，删除必须显式拒绝，避免误删项目目录或数据库。
-    if let Some(item) = plan.iter().find(|item| {
-        matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot")
-            || providers::custom::find_source(&item.provider_id).is_some()
-    }) {
+    if let Some(item) = plan
+        .iter()
+        .find(|item| matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot"))
+    {
         return Err(format!(
             "{} 会话目前仅支持浏览与检索，暂不支持在此删除，请在原工具中清理",
             item.provider_id
         ));
+    }
+    // 自定义源默认只读；只有 descriptor 显式标记为 writable 才进入路径校验。
+    for item in plan.iter().filter(|item| {
+        providers::custom::find_source(&item.provider_id).is_some()
+            && !matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot")
+    }) {
+        let source = providers::custom::find_source(&item.provider_id)
+            .ok_or_else(|| "自定义来源已停用，请重新扫描".to_string())?;
+        let source_path = item.source_path.as_deref().ok_or("缺少会话路径")?;
+        providers::custom::preflight_delete(
+            &source,
+            &item.session_id,
+            source_path,
+            item.cleanup_pending,
+        )?;
     }
     if plan.iter().any(|item| item.provider_id == "codex") {
         validate_codex_sqlite_home_preflight()?;
@@ -980,6 +995,8 @@ fn delete_session_record(
     } else if provider_id == "workbuddy" && source_path.starts_with("sqlite-workbuddy:") {
         provider_roots("workbuddy")?;
         workbuddy::delete_session_sqlite(session_id, source_path)?
+    } else if let Some(source) = providers::custom::find_source(provider_id) {
+        providers::custom::delete_session(&source, session_id, source_path)?
     } else {
         let roots = provider_roots(provider_id)?;
         delete_session_with_roots(provider_id, session_id, Path::new(source_path), &roots)?

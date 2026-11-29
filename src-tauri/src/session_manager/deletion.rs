@@ -1019,6 +1019,32 @@ fn matches_alias(name: &str, aliases: &[&str]) -> bool {
         .any(|alias| name == *alias || name.starts_with(&format!("{alias} ")))
 }
 
+/// 自定义来源没有编译期进程别名，这里用 descriptor 的 id 与显示名生成
+/// 保守匹配：只匹配完整进程名或带空格/连字符前缀的名字，避免误杀系统进程。
+fn custom_provider_aliases(provider: &str) -> Vec<String> {
+    let Some(source) = super::providers::custom::find_source(provider) else {
+        return Vec::new();
+    };
+    let mut aliases = Vec::new();
+    for raw in [source.id.as_str(), source.name.as_str()] {
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            continue;
+        }
+        aliases.push(lower.clone());
+        let compact: String = lower
+            .chars()
+            .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
+            .collect();
+        if !compact.is_empty() && compact != lower {
+            aliases.push(compact);
+        }
+    }
+    aliases.sort();
+    aliases.dedup();
+    aliases
+}
+
 fn process_matches(executable: &str, provider: &str) -> bool {
     let lower_exec = executable.to_ascii_lowercase();
     let raw_name = lower_exec.rsplit(['/', '\\']).next().unwrap_or(&lower_exec);
@@ -1079,7 +1105,11 @@ fn process_matches(executable: &str, provider: &str) -> bool {
         "openclaw" => {
             matches_alias(name, &["openclaw", "openclaw-gateway"]) || name.starts_with("openclaw-")
         }
-        _ => false,
+        _ => custom_provider_aliases(provider).iter().any(|alias| {
+            name == *alias
+                || name.starts_with(&format!("{alias} "))
+                || name.starts_with(&format!("{alias}-"))
+        }),
     }
 }
 
@@ -1286,6 +1316,9 @@ fn script_process_matches_tokens(
         "openclaw" => &["openclaw", "openclaw-gateway"],
         _ => &[],
     };
+    let custom_aliases = custom_provider_aliases(provider);
+    let alias_matches =
+        |value: &str| aliases.contains(&value) || custom_aliases.iter().any(|alias| alias == value);
     inspected.iter().any(|arg| {
         if arg.starts_with('-') {
             return false;
@@ -1299,13 +1332,19 @@ fn script_process_matches_tokens(
             return false;
         };
         let basename = strip_npm_version(strip_script_extension(last));
-        if aliases.contains(&basename) {
+        if alias_matches(basename) {
             return true;
         }
         // Scoped npm packages (e.g. `@deepseek-ai/dsh/lib/bin.js`, `@xai-official/grok/bin/index.js`)
         // or explicit package/bin directories (`node_modules/<alias>`, `bin/<alias>`, `.claude/versions`).
         for pair in segments.windows(2) {
             if scoped_package_matches(pair[0], pair[1], provider) {
+                return true;
+            }
+            if custom_aliases
+                .iter()
+                .any(|alias| pair[0] == alias || pair[1] == alias)
+            {
                 return true;
             }
             if matches!(pair[0], "node_modules" | "bin" | ".bin")
@@ -1319,9 +1358,10 @@ fn script_process_matches_tokens(
         }
         // Unambiguous hyphenated package directories (e.g. `/modules/pi-coding-agent/dist/cli.js`),
         // without matching ordinary user folders like `/Users/claude/project/vite.js` or `/projects/pi/server.js`.
-        segments[..segments.len() - 1]
-            .iter()
-            .any(|segment| unambiguous_package_dir_matches(segment, provider))
+        segments[..segments.len() - 1].iter().any(|segment| {
+            custom_aliases.iter().any(|alias| segment == alias)
+                || unambiguous_package_dir_matches(segment, provider)
+        })
     })
 }
 

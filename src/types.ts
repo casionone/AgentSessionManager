@@ -52,6 +52,8 @@ export interface CustomSource {
   sqlite?: CustomSqliteMap | null;
   confidence: number;
   enabled: boolean;
+  /** 可写来源允许在本管理器中删除会话；默认 false。 */
+  writable: boolean;
 }
 
 /** 探测结果，尚未保存。 */

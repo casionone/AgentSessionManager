@@ -1,17 +1,19 @@
-//! 通用第三方 Agent 会话解析器（只读）。
+//! 通用第三方 Agent 会话解析器。
 //!
 //! 读取由「探索」功能生成的 [`CustomSource`] descriptor，按其中的布局与字段映射
 //! 解析会话。支持三类布局：
 //! - `JsonFiles`：目录内多个 JSON 会话文件，每个含消息数组；
 //! - `JsonlFiles`：目录内多个 JSONL 文件，每行一条消息；
-//! - `Sqlite`：会话表 + 消息表，按外键关联（只读打开，保留 WAL）。
+//! - `Sqlite`：会话表 + 消息表，按外键关联。
 //!
-//! 本解析器不修改任何原始数据，也不提供删除能力。
+//! 默认只读，不修改任何原始数据；只有 descriptor 显式标记 `writable = true`
+//! 时，才允许删除该来源的单个会话。删除仍需通过管理器统一的 journal、
+//! 根目录白名单与符号链接校验。
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
 use crate::session_manager::descriptor::{
@@ -22,8 +24,9 @@ use crate::session_manager::{SessionMessage, SessionMeta};
 
 use super::blocks::assign_turn_ids;
 use super::utils::{
-    collect_files_where_checked, is_safe_session_id, parse_timestamp_to_ms, truncate_summary,
-    TITLE_MAX_CHARS,
+    checked_storage_child, collect_files_where_checked, is_reparse_or_symlink, is_safe_session_id,
+    parse_timestamp_to_ms, quote_sqlite_identifier, remove_path_if_exists, sqlite_table_has_column,
+    truncate_summary, TITLE_MAX_CHARS,
 };
 
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -78,6 +81,21 @@ pub fn validate_descriptor(source: &CustomSource) -> Result<(), String> {
     }
     if source.confidence > 100 {
         return Err("探测置信度必须在 0-100 之间".to_string());
+    }
+    if source.writable && source.layout == SourceLayout::Sqlite {
+        let map = source
+            .sqlite
+            .as_ref()
+            .ok_or_else(|| "可写 SQLite 来源缺少会话表 / 消息表映射，无法安全删除".to_string())?;
+        let missing = map.conversation_table.is_none()
+            || map.conversation_id_column.is_none()
+            || map.message_table.is_none()
+            || map.message_ref_column.is_none();
+        if missing {
+            return Err(
+                "可写 SQLite 来源必须完整配置会话表、会话 ID 列、消息表与消息外键列".to_string(),
+            );
+        }
     }
     Ok(())
 }
@@ -405,6 +423,273 @@ pub fn validate_source(provider_id: &str, source: &str) -> Result<(CustomSource,
         return Err("会话路径不在自定义源目录内".to_string());
     }
     Ok((source_def, path))
+}
+
+fn require_writable(source: &CustomSource) -> Result<(), String> {
+    if !source.writable {
+        return Err(format!(
+            "自定义 Agent「{}」是只读来源，不支持在此删除会话",
+            source.name
+        ));
+    }
+    let root = source.root_path();
+    if !root.is_absolute() {
+        return Err("可写来源的会话根目录必须是绝对路径".to_string());
+    }
+    let meta = std::fs::symlink_metadata(&root)
+        .map_err(|error| format!("无法访问可写来源根目录：{error}"))?;
+    if is_reparse_or_symlink(&meta) {
+        return Err("可写来源根目录不能是符号链接".to_string());
+    }
+    if !meta.is_dir() {
+        return Err("可写来源根目录必须是目录".to_string());
+    }
+    Ok(())
+}
+
+/// 文件型来源的删除目标校验：路径必须来自该 source、文件名等于会话 ID、
+/// 位于根目录内且自身与中间目录都不是符号链接。
+fn writable_file_target(
+    source: &CustomSource,
+    source_path: &str,
+    session_id: &str,
+    allow_missing: bool,
+) -> Result<Option<PathBuf>, String> {
+    require_writable(source)?;
+    if source.layout == SourceLayout::Sqlite {
+        return Err("SQLite 来源不能使用文件型删除路径".to_string());
+    }
+    let (id, raw) = parse_source_ref(source_path)
+        .ok_or_else(|| format!("自定义会话引用无效：{source_path}"))?;
+    if id != source.id {
+        return Err("会话来源与 Agent 不匹配".to_string());
+    }
+    let path = raw;
+    let expected_ext = match source.layout {
+        SourceLayout::JsonFiles => "json",
+        SourceLayout::JsonlFiles => "jsonl",
+        SourceLayout::Sqlite => unreachable!(),
+    };
+    if !path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(expected_ext))
+    {
+        return Err("会话文件扩展名与来源布局不匹配".to_string());
+    }
+    if path.file_stem().and_then(|value| value.to_str()) != Some(session_id) {
+        return Err("会话文件与会话标识不匹配".to_string());
+    }
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err("会话路径包含上级目录跳转".to_string());
+    }
+    let resolved = checked_storage_child(&source.root_path(), &path)
+        .map_err(|error| format!("会话路径不在可写来源目录内：{error}"))?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if is_reparse_or_symlink(&meta) => {
+            Err("会话文件不能是符号链接或重解析点".to_string())
+        }
+        Ok(meta) if !meta.is_file() => Err("会话来源不是普通文件".to_string()),
+        Ok(_) => Ok(Some(resolved)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && allow_missing => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err("会话文件已消失，请重新扫描".to_string())
+        }
+        Err(error) => Err(format!("无法检查会话文件：{error}")),
+    }
+}
+
+fn sqlite_target(
+    source: &CustomSource,
+    source_path: &str,
+    session_id: &str,
+) -> Result<(PathBuf, String), String> {
+    require_writable(source)?;
+    let (id, raw) = parse_source_ref(source_path)
+        .ok_or_else(|| format!("自定义会话引用无效：{source_path}"))?;
+    if id != source.id {
+        return Err("会话来源与 Agent 不匹配".to_string());
+    }
+    let embedded =
+        session_id_from_ref(source_path).ok_or_else(|| "SQLite 会话引用缺少会话 ID".to_string())?;
+    if embedded != session_id {
+        return Err("会话标识与来源引用不匹配".to_string());
+    }
+    if embedded == "default" {
+        return Err("整库默认会话不允许删除，请在原工具中处理".to_string());
+    }
+    let map = source
+        .sqlite
+        .as_ref()
+        .ok_or_else(|| "可写 SQLite 来源缺少字段映射".to_string())?;
+    let conversation_table = map
+        .conversation_table
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "可写 SQLite 来源缺少会话表".to_string())?;
+    let conversation_id = map
+        .conversation_id_column
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "可写 SQLite 来源缺少会话 ID 列".to_string())?;
+    let message_table = map
+        .message_table
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "可写 SQLite 来源缺少消息表".to_string())?;
+    let message_ref = map
+        .message_ref_column
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "可写 SQLite 来源缺少消息外键列".to_string())?;
+
+    let path = raw;
+    if !path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| matches!(value, "db" | "sqlite" | "sqlite3"))
+    {
+        return Err("SQLite 来源文件扩展名不匹配".to_string());
+    }
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err("会话路径包含上级目录跳转".to_string());
+    }
+    let resolved = checked_storage_child(&source.root_path(), &path)
+        .map_err(|error| format!("会话路径不在可写来源目录内：{error}"))?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if is_reparse_or_symlink(&meta) => {
+            return Err("SQLite 会话库不能是符号链接或重解析点".to_string());
+        }
+        Ok(meta) if !meta.is_file() => return Err("SQLite 来源不是普通文件".to_string()),
+        Ok(_) => {}
+        Err(error) => return Err(format!("无法检查 SQLite 会话库：{error}")),
+    }
+    let connection = open_sqlite_rw(&resolved)?;
+    for (table, column) in [
+        (conversation_table, conversation_id),
+        (message_table, message_ref),
+    ] {
+        if !sqlite_table_has_column(&connection, table, column)? {
+            return Err(format!("SQLite 表 {table} 缺少列 {column}"));
+        }
+    }
+    Ok((resolved, embedded))
+}
+
+fn open_sqlite_rw(path: &Path) -> Result<Connection, String> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| format!("无法以可写方式打开 SQLite 会话库：{error}"))?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|error| format!("设置 SQLite 等待超时失败：{error}"))?;
+    Ok(connection)
+}
+
+/// 删除前的统一校验。文件缺失只在 journal 重试时允许，避免把正常删除变成误删。
+pub fn preflight_delete(
+    source: &CustomSource,
+    session_id: &str,
+    source_path: &str,
+    allow_missing: bool,
+) -> Result<(), String> {
+    require_writable(source)?;
+    if source.layout == SourceLayout::Sqlite {
+        let (path, embedded) = sqlite_target(source, source_path, session_id)?;
+        let map = source.sqlite.as_ref().expect("sqlite mapping validated");
+        let table = map.conversation_table.as_deref().expect("table validated");
+        let id_column = map
+            .conversation_id_column
+            .as_deref()
+            .expect("id column validated");
+        let connection = open_sqlite_rw(&path)?;
+        let sql = format!(
+            "SELECT 1 FROM {} WHERE CAST({} AS TEXT) = ?1 LIMIT 1",
+            quote_sqlite_identifier(table),
+            quote_sqlite_identifier(id_column)
+        );
+        let exists = connection
+            .query_row(&sql, rusqlite::params![embedded], |_| Ok(()))
+            .optional()
+            .map_err(|error| error.to_string())?
+            .is_some();
+        if !exists && !allow_missing {
+            return Err("会话已变化或不存在，请重新扫描".to_string());
+        }
+        return Ok(());
+    }
+    let target = writable_file_target(source, source_path, session_id, allow_missing)?;
+    if target.is_none() && !allow_missing {
+        return Err("会话文件已消失，请重新扫描".to_string());
+    }
+    Ok(())
+}
+
+/// 删除可写来源中的单个会话。JSON / JSONL 删除对应文件；SQLite 在一个事务中
+/// 删除消息行与会话行，任一步失败都会回滚。
+pub fn delete_session(
+    source: &CustomSource,
+    session_id: &str,
+    source_path: &str,
+) -> Result<bool, String> {
+    require_writable(source)?;
+    if source.layout == SourceLayout::Sqlite {
+        let (path, embedded) = sqlite_target(source, source_path, session_id)?;
+        let map = source.sqlite.as_ref().expect("sqlite mapping validated");
+        let conversation_table = map
+            .conversation_table
+            .as_deref()
+            .expect("conversation table validated");
+        let conversation_id = map
+            .conversation_id_column
+            .as_deref()
+            .expect("conversation id validated");
+        let message_table = map
+            .message_table
+            .as_deref()
+            .expect("message table validated");
+        let message_ref = map
+            .message_ref_column
+            .as_deref()
+            .expect("message ref validated");
+        let mut connection = open_sqlite_rw(&path)?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| format!("无法开始 SQLite 删除事务：{error}"))?;
+        let message_sql = format!(
+            "DELETE FROM {} WHERE CAST({} AS TEXT) = ?1",
+            quote_sqlite_identifier(message_table),
+            quote_sqlite_identifier(message_ref)
+        );
+        let conversation_sql = format!(
+            "DELETE FROM {} WHERE CAST({} AS TEXT) = ?1",
+            quote_sqlite_identifier(conversation_table),
+            quote_sqlite_identifier(conversation_id)
+        );
+        let deleted_messages = transaction
+            .execute(&message_sql, rusqlite::params![embedded])
+            .map_err(|error| format!("删除会话消息失败：{error}"))?;
+        let deleted_conversations = transaction
+            .execute(&conversation_sql, rusqlite::params![embedded])
+            .map_err(|error| format!("删除会话记录失败：{error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| format!("提交 SQLite 删除失败：{error}"))?;
+        return Ok(deleted_messages > 0 || deleted_conversations > 0);
+    }
+    let Some(path) = writable_file_target(source, source_path, session_id, true)? else {
+        return Ok(false);
+    };
+    remove_path_if_exists(&path).map_err(|error| format!("删除会话文件失败：{error}"))?;
+    Ok(true)
 }
 
 pub fn load_messages(provider_id: &str, source: &str) -> Result<Vec<SessionMessage>, String> {
@@ -769,6 +1054,7 @@ mod tests {
             sqlite: None,
             confidence: 70,
             enabled: true,
+            writable: false,
         };
         validate_descriptor(&source).unwrap();
         source.id = "codex".to_string();
@@ -816,6 +1102,7 @@ mod tests {
             }),
             confidence: 90,
             enabled: true,
+            writable: false,
         };
         set_sources(vec![source.clone()]);
 
@@ -841,5 +1128,104 @@ mod tests {
         let m = message_from_value(&fields, &obj, None, Some("1".to_string())).unwrap();
         assert_eq!(m.role, "user");
         assert_eq!(m.content, "hello");
+    }
+
+    fn jsonl_source(root: &Path, writable: bool) -> CustomSource {
+        CustomSource {
+            id: "writable-agent".to_string(),
+            name: "Writable Agent".to_string(),
+            root: root.to_string_lossy().to_string(),
+            layout: SourceLayout::JsonlFiles,
+            fields: FieldMap {
+                role: Some("role".to_string()),
+                content: Some("content".to_string()),
+                ..Default::default()
+            },
+            sqlite: None,
+            confidence: 80,
+            enabled: true,
+            writable,
+        }
+    }
+
+    #[test]
+    fn readonly_source_rejects_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session-1.jsonl");
+        std::fs::write(&file, "{\"role\":\"user\",\"content\":\"hello\"}\n").unwrap();
+        let source = jsonl_source(dir.path(), false);
+        let reference = source_ref("writable-agent", &file);
+        assert!(preflight_delete(&source, "session-1", &reference, false).is_err());
+        assert!(delete_session(&source, "session-1", &reference).is_err());
+        assert!(file.is_file());
+    }
+
+    #[test]
+    fn writable_jsonl_source_deletes_one_session_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session-1.jsonl");
+        std::fs::write(&file, "{\"role\":\"user\",\"content\":\"hello\"}\n").unwrap();
+        let source = jsonl_source(dir.path(), true);
+        let reference = source_ref("writable-agent", &file);
+        preflight_delete(&source, "session-1", &reference, false).unwrap();
+        assert!(delete_session(&source, "session-1", &reference).unwrap());
+        assert!(!file.exists());
+        assert!(!delete_session(&source, "session-1", &reference).unwrap());
+    }
+
+    #[test]
+    fn writable_sqlite_source_deletes_conversation_and_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sessions.db");
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT);
+                 CREATE TABLE messages (id INTEGER, conversation_id TEXT, role TEXT, content TEXT);
+                 INSERT INTO conversations VALUES ('abc-123', 'demo');
+                 INSERT INTO conversations VALUES ('keep-456', 'keep');
+                 INSERT INTO messages VALUES (1, 'abc-123', 'user', 'hello');
+                 INSERT INTO messages VALUES (2, 'keep-456', 'user', 'keep');",
+            )
+            .unwrap();
+        drop(connection);
+
+        let source = CustomSource {
+            id: "sqlite-writable".to_string(),
+            name: "SQLite Writable".to_string(),
+            root: dir.path().to_string_lossy().to_string(),
+            layout: SourceLayout::Sqlite,
+            fields: FieldMap::default(),
+            sqlite: Some(SqliteMap {
+                conversation_table: Some("conversations".to_string()),
+                conversation_id_column: Some("id".to_string()),
+                title_column: Some("title".to_string()),
+                updated_column: None,
+                message_table: Some("messages".to_string()),
+                message_ref_column: Some("conversation_id".to_string()),
+                message_time_column: None,
+            }),
+            confidence: 90,
+            enabled: true,
+            writable: true,
+        };
+        validate_descriptor(&source).unwrap();
+        let reference = source_ref_with_session("sqlite-writable", &db, "abc-123");
+        preflight_delete(&source, "abc-123", &reference, false).unwrap();
+        assert!(delete_session(&source, "abc-123", &reference).unwrap());
+
+        let connection = open_sqlite(&db).unwrap();
+        let conversations: i64 = connection
+            .query_row("SELECT COUNT(*) FROM conversations", [], |row| row.get(0))
+            .unwrap();
+        let messages: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE conversation_id = 'abc-123'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(conversations, 1);
+        assert_eq!(messages, 0);
     }
 }
