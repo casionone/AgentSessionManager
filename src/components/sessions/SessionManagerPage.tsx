@@ -220,14 +220,20 @@ export function SessionManagerPage({ appId }: { appId: string }) {
     queryFn: () => sessionsApi.listCustomSources(),
     staleTime: 10 * 1000,
   });
-  const customSources = customSourcesQuery.data?.sources ?? EMPTY_CUSTOM_SOURCES;
+  const customSources =
+    customSourcesQuery.data?.sources ?? EMPTY_CUSTOM_SOURCES;
   const customProviderIds = useMemo(
-    () => customSources.filter((source) => source.enabled).map((source) => source.id),
+    () =>
+      customSources
+        .filter((source) => source.enabled)
+        .map((source) => source.id),
     [customSources],
   );
   useEffect(() => {
     setCustomProviderNames(
-      Object.fromEntries(customSources.map((source) => [source.id, source.name])),
+      Object.fromEntries(
+        customSources.map((source) => [source.id, source.name]),
+      ),
     );
   }, [customSources]);
 

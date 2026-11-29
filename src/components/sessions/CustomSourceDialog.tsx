@@ -24,11 +24,7 @@ import {
 import { sessionsApi } from "@/lib/api/sessions";
 import { cn } from "@/lib/utils";
 import { extractErrorMessage } from "@/utils/errorUtils";
-import type {
-  CustomSource,
-  CustomSourceLayout,
-  ProbeReport,
-} from "@/types";
+import type { CustomSource, CustomSourceLayout, ProbeReport } from "@/types";
 
 interface CustomSourceDialogProps {
   open: boolean;
@@ -140,7 +136,10 @@ export function CustomSourceDialog({
   const handleToggle = useCallback(
     async (source: CustomSource) => {
       try {
-        await sessionsApi.saveCustomSource({ ...source, enabled: !source.enabled });
+        await sessionsApi.saveCustomSource({
+          ...source,
+          enabled: !source.enabled,
+        });
         await refresh();
       } catch (cause) {
         setError(extractErrorMessage(cause));
@@ -161,7 +160,10 @@ export function CustomSourceDialog({
     [refresh],
   );
 
-  const updateField = (key: keyof NonNullable<ProbeReport["fields"]>, value: string) => {
+  const updateField = (
+    key: keyof NonNullable<ProbeReport["fields"]>,
+    value: string,
+  ) => {
     setReport((current) =>
       current
         ? {
@@ -203,7 +205,9 @@ export function CustomSourceDialog({
 
           <section className="asm-custom-source-section">
             <h3 className="asm-custom-source-heading">
-              {t("sessionManager.exploreProbeTitle", { defaultValue: "探测新来源" })}
+              {t("sessionManager.exploreProbeTitle", {
+                defaultValue: "探测新来源",
+              })}
             </h3>
             <label className="asm-custom-source-label">
               {t("sessionManager.exploreComponentName", {
@@ -242,7 +246,9 @@ export function CustomSourceDialog({
                 ) : (
                   <Compass className="size-3.5" />
                 )}
-                {t("sessionManager.exploreProbeButton", { defaultValue: "探测" })}
+                {t("sessionManager.exploreProbeButton", {
+                  defaultValue: "探测",
+                })}
               </Button>
               <span className="text-xs text-fg-3">
                 {t("sessionManager.exploreProbeHint", {
@@ -255,7 +261,9 @@ export function CustomSourceDialog({
           {report && (
             <section className="asm-custom-source-section">
               <h3 className="asm-custom-source-heading">
-                {t("sessionManager.exploreResultTitle", { defaultValue: "探测结果" })}
+                {t("sessionManager.exploreResultTitle", {
+                  defaultValue: "探测结果",
+                })}
               </h3>
               <div className="asm-custom-source-result">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
@@ -287,17 +295,24 @@ export function CustomSourceDialog({
                   <span>{LAYOUT_LABELS[report.layout]}</span>
                 </div>
                 <label className="asm-custom-source-label">
-                  {t("sessionManager.exploreName", { defaultValue: "显示名称" })}
+                  {t("sessionManager.exploreName", {
+                    defaultValue: "显示名称",
+                  })}
                   <input
                     className="asm-custom-source-input"
                     value={report.suggestedName}
                     onChange={(event) =>
-                      setReport({ ...report, suggestedName: event.target.value })
+                      setReport({
+                        ...report,
+                        suggestedName: event.target.value,
+                      })
                     }
                   />
                 </label>
                 <label className="asm-custom-source-label">
-                  {t("sessionManager.exploreId", { defaultValue: "标识（英文 / 数字 / 连字符）" })}
+                  {t("sessionManager.exploreId", {
+                    defaultValue: "标识（英文 / 数字 / 连字符）",
+                  })}
                   <input
                     className="asm-custom-source-input"
                     value={report.suggestedId}
@@ -308,40 +323,56 @@ export function CustomSourceDialog({
                 </label>
                 <div className="asm-custom-source-grid">
                   <label className="asm-custom-source-label">
-                    {t("sessionManager.exploreRoleField", { defaultValue: "角色字段" })}
+                    {t("sessionManager.exploreRoleField", {
+                      defaultValue: "角色字段",
+                    })}
                     <input
                       className="asm-custom-source-input"
                       value={report.fields.role ?? ""}
                       placeholder="role"
-                      onChange={(event) => updateField("role", event.target.value)}
+                      onChange={(event) =>
+                        updateField("role", event.target.value)
+                      }
                     />
                   </label>
                   <label className="asm-custom-source-label">
-                    {t("sessionManager.exploreContentField", { defaultValue: "正文字段" })}
+                    {t("sessionManager.exploreContentField", {
+                      defaultValue: "正文字段",
+                    })}
                     <input
                       className="asm-custom-source-input"
                       value={report.fields.content ?? ""}
                       placeholder="content"
-                      onChange={(event) => updateField("content", event.target.value)}
+                      onChange={(event) =>
+                        updateField("content", event.target.value)
+                      }
                     />
                   </label>
                   <label className="asm-custom-source-label">
-                    {t("sessionManager.exploreTimeField", { defaultValue: "时间字段" })}
+                    {t("sessionManager.exploreTimeField", {
+                      defaultValue: "时间字段",
+                    })}
                     <input
                       className="asm-custom-source-input"
                       value={report.fields.timestamp ?? ""}
                       placeholder="timestamp"
-                      onChange={(event) => updateField("timestamp", event.target.value)}
+                      onChange={(event) =>
+                        updateField("timestamp", event.target.value)
+                      }
                     />
                   </label>
                   {report.layout === "json_files" && (
                     <label className="asm-custom-source-label">
-                      {t("sessionManager.exploreMessagesKey", { defaultValue: "消息数组键" })}
+                      {t("sessionManager.exploreMessagesKey", {
+                        defaultValue: "消息数组键",
+                      })}
                       <input
                         className="asm-custom-source-input"
                         value={report.fields.messagesKey ?? ""}
                         placeholder="messages"
-                        onChange={(event) => updateField("messagesKey", event.target.value)}
+                        onChange={(event) =>
+                          updateField("messagesKey", event.target.value)
+                        }
                       />
                     </label>
                   )}
@@ -357,7 +388,11 @@ export function CustomSourceDialog({
                   <Button
                     variant="default"
                     size="compact"
-                    disabled={saving || !report.suggestedName.trim() || !report.suggestedId.trim()}
+                    disabled={
+                      saving ||
+                      !report.suggestedName.trim() ||
+                      !report.suggestedId.trim()
+                    }
                     onClick={() => void handleSave()}
                   >
                     {saving ? (
@@ -365,7 +400,9 @@ export function CustomSourceDialog({
                     ) : (
                       <Plus className="size-3.5" />
                     )}
-                    {t("sessionManager.exploreSaveButton", { defaultValue: "添加为只读来源" })}
+                    {t("sessionManager.exploreSaveButton", {
+                      defaultValue: "添加为只读来源",
+                    })}
                   </Button>
                   <span className="text-xs text-fg-3">
                     {t("sessionManager.exploreReadOnlyHint", {
@@ -379,7 +416,9 @@ export function CustomSourceDialog({
 
           <section className="asm-custom-source-section">
             <h3 className="asm-custom-source-heading">
-              {t("sessionManager.exploreSavedTitle", { defaultValue: "已添加的来源" })}
+              {t("sessionManager.exploreSavedTitle", {
+                defaultValue: "已添加的来源",
+              })}
             </h3>
             {sources.length === 0 ? (
               <p className="text-xs text-fg-3">
@@ -402,9 +441,14 @@ export function CustomSourceDialog({
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-medium text-fg-1">
                         {source.name}
-                        <span className="ml-2 font-normal text-fg-3">#{source.id}</span>
+                        <span className="ml-2 font-normal text-fg-3">
+                          #{source.id}
+                        </span>
                       </div>
-                      <div className="truncate text-xs text-fg-3" title={source.root}>
+                      <div
+                        className="truncate text-xs text-fg-3"
+                        title={source.root}
+                      >
                         {LAYOUT_LABELS[source.layout]} · {source.root}
                       </div>
                     </div>
@@ -427,7 +471,11 @@ export function CustomSourceDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+          >
             {t("common.close", { defaultValue: "关闭" })}
           </Button>
         </DialogFooter>
