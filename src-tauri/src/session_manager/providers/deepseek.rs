@@ -17,7 +17,7 @@ use super::utils::{
     atomic_write_json, checked_storage_child, extract_text, is_reparse_or_symlink,
     is_safe_session_id, order_selected_children, parse_timestamp_to_ms, path_basename,
     quote_sqlite_identifier, remove_path_if_exists, scan_warning, sqlite_table_has_column,
-    truncate_summary, FileParseCache, JsonlSpan, LineSpans, MAX_MESSAGES_FILE_BYTES,
+    truncate_summary, FileParseCache, JsonlSpan, LineSpans, ScannedLine, MAX_MESSAGES_FILE_BYTES,
     TITLE_MAX_CHARS,
 };
 
@@ -958,10 +958,16 @@ fn parse_messages_bytes(data: &[u8], path: &Path) -> Result<Vec<SessionMessage>,
     let mut lines = LineSpans::new(Cursor::new(data));
     let mut parsed_lines: Vec<(JsonlSpan, Value)> = Vec::new();
 
-    while let Some(line) = lines
-        .next_line()
-        .map_err(|e| format!("无法读取 DeepSeek Harness 会话 {}：{e}", path.display()))?
-    {
+    loop {
+        let line = lines
+            .next_line()
+            .map_err(|e| format!("无法读取 DeepSeek Harness 会话 {}：{e}", path.display()))?;
+        let line = match line {
+            ScannedLine::Eof => break,
+            // 超限行跳过后继续解析，避免一条内嵌截图让整份会话不可读。
+            ScannedLine::Oversized(_) => continue,
+            ScannedLine::Line(line) => line,
+        };
         let end_pos = line.span.offset as usize + line.span.len as usize;
         let ends_with_newline = end_pos > 0 && data.get(end_pos - 1) == Some(&b'\n');
         let trimmed = line.bytes.trim_ascii();

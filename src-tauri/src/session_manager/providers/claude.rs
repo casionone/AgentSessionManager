@@ -30,7 +30,7 @@ use super::utils::{
     atomic_write_json, checked_storage_child, ensure_readable_size, extract_text,
     is_reparse_or_symlink, is_safe_session_id, parse_timestamp_to_ms, path_basename,
     read_head_tail_lines, remove_path_if_exists, scan_warning, truncate_summary, FileParseCache,
-    JsonlSpan, LineSpans, TITLE_MAX_CHARS,
+    JsonlSpan, LineSpans, ScannedLine, TITLE_MAX_CHARS,
 };
 
 const PROVIDER_ID: &str = "claude";
@@ -67,26 +67,52 @@ fn scan_sessions_in_root(root: &Path, cache: &FileParseCache) -> Vec<SessionMeta
 // 工具大输出等都只扫过不复制），再按记录类型转成结构化 blocks。大内容只放预览，
 // 全文给 `ContentRef::Jsonl`（行的字节区间 + JSON Pointer）或 `ContentRef::Sidecar`，由前端按需取。
 
+/// 超限记录在正文里留一条可见的占位事件：不静默丢内容，同时不占用额外内存。
+fn oversized_placeholder(builder: &mut TranscriptBuilder, span: JsonlSpan) {
+    let megabytes = span.len as f64 / (1024.0 * 1024.0);
+    builder.push_draft(
+        "system",
+        None,
+        None,
+        vec![SessionBlock::event(
+            EventKind::Info,
+            Some(format!(
+                "Oversized record (~{megabytes:.1} MB) skipped; the raw line is still in the session file"
+            )),
+            None,
+        )],
+    );
+}
+
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     ensure_readable_size(path)?;
     let file = File::open(path).map_err(|e| format!("Failed to open session file: {e}"))?;
     let mut lines = LineSpans::new(BufReader::with_capacity(256 * 1024, file));
     let mut builder = TranscriptBuilder::new(path.with_extension(""));
 
-    while let Some(span) = lines
-        .next_line()
-        .map_err(|e| format!("Failed to read Claude transcript: {e}"))?
-    {
-        if span.bytes.trim_ascii().is_empty() {
+    loop {
+        let line = lines
+            .next_line()
+            .map_err(|e| format!("Failed to read Claude transcript: {e}"))?;
+        let (bytes, span) = match line {
+            ScannedLine::Eof => break,
+            // 单条记录超限（内嵌 screenshot base64、整段构建日志）不能让整份会话不可读：
+            // 排空该行后跳过，前后消息照常解析。
+            ScannedLine::Oversized(span) => {
+                oversized_placeholder(&mut builder, span);
+                continue;
+            }
+            ScannedLine::Line(span) => (span.bytes, span.span),
+        };
+        if bytes.trim_ascii().is_empty() {
             continue;
         }
-        let record: RawRecord = match serde_json::from_slice(span.bytes) {
+        let record: RawRecord = match serde_json::from_slice(bytes) {
             Ok(record) => record,
             Err(_) => continue,
         };
-        builder.push(record, span.span);
+        builder.push(record, span);
     }
-
     Ok(builder.finish())
 }
 
@@ -3225,6 +3251,43 @@ mod tests {
             std::io::ErrorKind::Unsupported,
             "unsupported platform",
         ))
+    }
+
+    #[test]
+    fn load_messages_survives_oversized_record_in_the_middle() {
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session-oversized.jsonl");
+        let huge_blob = "x".repeat(MAX_CLAUDE_LINE_BYTES + 64 * 1024);
+        let body = [
+            "{\"type\":\"user\",\"uuid\":\"u1\",\"sessionId\":\"oversized\",\"timestamp\":\"2026-03-06T10:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}\n",
+            &format!("{{\"type\":\"progress\",\"blob\":\"{huge_blob}\"}}\n"),
+            "{\"type\":\"assistant\",\"uuid\":\"a1\",\"timestamp\":\"2026-03-06T10:00:05Z\",\"message\":{\"role\":\"assistant\",\"content\":\"answer after oversized record\"}}\n",
+        ]
+        .concat();
+        std::fs::write(&path, body).expect("write");
+
+        // 关键回归：超限记录排空跳过后，后续行必须仍从正确偏移解析。
+        let messages = load_messages(&path).expect("oversized record must not fail the session");
+        let contents: Vec<&str> = messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect();
+        assert!(
+            contents.iter().any(|text| text.contains("first prompt")),
+            "statement before the oversized record must survive: {contents:?}"
+        );
+        assert!(
+            contents
+                .iter()
+                .any(|text| text.contains("answer after oversized record")),
+            "statement after the oversized record must survive: {contents:?}"
+        );
+        assert!(
+            contents
+                .iter()
+                .any(|text| text.contains("Oversized record")),
+            "oversized record should leave a visible placeholder: {contents:?}"
+        );
     }
 
     #[test]

@@ -37,7 +37,7 @@ use super::utils::{
     checked_storage_child, collect_files_where, collect_files_where_checked, extract_text,
     is_reparse_or_symlink, is_safe_session_id, parse_timestamp_to_ms, path_basename,
     quote_sqlite_identifier, read_head_tail_lines, remove_path_if_exists, sqlite_table_names,
-    truncate_summary, FileParseCache, JsonlSpan, LineSpans, MAX_MESSAGES_FILE_BYTES,
+    truncate_summary, FileParseCache, JsonlSpan, LineSpans, ScannedLine, MAX_MESSAGES_FILE_BYTES,
     TITLE_MAX_CHARS,
 };
 
@@ -2287,12 +2287,17 @@ fn load_segment_messages_indexed(
     let reader = BufReader::new(open_rollout(path)?.take(segment_len));
     let mut lines = LineSpans::with_segment(reader, segment_idx);
     let mut parser = RolloutParser::default();
-    while let Some(line) = lines
-        .next_line()
-        .map_err(|e| format!("Failed to read session file: {e}"))?
-    {
-        if !line.bytes.trim_ascii().is_empty() {
-            parser.process_line(line.bytes, line.span);
+    loop {
+        let line = lines
+            .next_line()
+            .map_err(|e| format!("Failed to read session file: {e}"))?;
+        let bytes = match line {
+            ScannedLine::Eof => break,
+            ScannedLine::Oversized(_) => continue,
+            ScannedLine::Line(line) => line,
+        };
+        if !bytes.bytes.trim_ascii().is_empty() {
+            parser.process_line(bytes.bytes, bytes.span);
         }
     }
     if lines.offset() < segment_len {
