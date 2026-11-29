@@ -323,7 +323,27 @@ fn probe_single_file(path: &Path) -> Result<ProbeReport, String> {
     Err("不支持的文件类型（仅支持 .db/.sqlite/.json/.jsonl）".to_string())
 }
 
+fn report_score(report: &ProbeReport) -> (u8, usize) {
+    (report.confidence, report.message_count)
+}
+
+/// 目录里可能同时有 SQLite 状态库和真正的会话文件（Hermes 就是这种：
+/// `state.db` 里未必有消息表，`sessions/*.jsonl` 才是转录）。
+/// 逐个尝试所有候选，优先返回可解析的那个；都不可行时返回信息量最大的一份。
+fn keep_best(current: &mut Option<ProbeReport>, mut candidate: ProbeReport) {
+    let better = current
+        .as_ref()
+        .is_none_or(|best| report_score(&candidate) > report_score(best));
+    if better {
+        *current = Some(candidate);
+    } else if let Some(best) = current.as_mut() {
+        best.notes.append(&mut candidate.notes);
+    }
+}
+
 fn probe_directory(dir: &Path) -> Result<ProbeReport, String> {
+    let mut fallback: Option<ProbeReport> = None;
+
     // 先看是否直接含 SQLite 库
     let mut db_files = Vec::new();
     let _ = collect_files_where_checked(
@@ -335,13 +355,17 @@ fn probe_directory(dir: &Path) -> Result<ProbeReport, String> {
         },
         &mut db_files,
     );
-    if let Some(db) = db_files.first() {
-        let mut report = probe_sqlite(db)?;
-        report.notes.push(format!(
-            "在目录中找到数据库 {}，以该库为会话源",
-            db.file_name().and_then(|v| v.to_str()).unwrap_or("数据库")
-        ));
-        return Ok(report);
+    for db in &db_files {
+        if let Ok(mut report) = probe_sqlite(db) {
+            report.notes.push(format!(
+                "在目录中找到数据库 {}，以该库为会话源",
+                db.file_name().and_then(|v| v.to_str()).unwrap_or("数据库")
+            ));
+            if report.viable {
+                return Ok(report);
+            }
+            keep_best(&mut fallback, report);
+        }
     }
 
     // JSONL 优先（每行一条消息，通用性更强）
@@ -352,7 +376,11 @@ fn probe_directory(dir: &Path) -> Result<ProbeReport, String> {
         &mut jsonl,
     );
     if !jsonl.is_empty() {
-        return probe_jsonl_dir(&jsonl);
+        let report = probe_jsonl_dir(&jsonl)?;
+        if report.viable {
+            return Ok(report);
+        }
+        keep_best(&mut fallback, report);
     }
 
     // 其次 JSON 会话文件
@@ -363,9 +391,16 @@ fn probe_directory(dir: &Path) -> Result<ProbeReport, String> {
         &mut json,
     );
     if !json.is_empty() {
-        return probe_json_dir(&json);
+        let report = probe_json_dir(&json)?;
+        if report.viable {
+            return Ok(report);
+        }
+        keep_best(&mut fallback, report);
     }
 
+    if let Some(report) = fallback {
+        return Ok(report);
+    }
     let mut report = base_report(SourceLayout::JsonFiles);
     report
         .notes
@@ -777,6 +812,29 @@ mod tests {
         let (fields, count) = sniff_jsonl(&path).unwrap();
         assert_eq!(count, 2);
         assert_eq!(fields.role.as_deref(), Some("role"));
+    }
+
+    #[test]
+    fn directory_probe_falls_back_from_unrelated_sqlite_to_jsonl() {
+        let dir = tempfile::tempdir().unwrap();
+        let connection = Connection::open(dir.path().join("state.db")).unwrap();
+        connection
+            .execute_batch("CREATE TABLE async_delegations (id TEXT PRIMARY KEY);")
+            .unwrap();
+        drop(connection);
+        std::fs::write(
+            dir.path().join("chat.jsonl"),
+            "{\"role\":\"session_meta\",\"session_id\":\"s1\"}\n\
+             {\"role\":\"user\",\"content\":\"你好\",\"timestamp\":\"2026-01-01T00:00:00Z\"}\n\
+             {\"role\":\"assistant\",\"content\":\"你好呀\",\"timestamp\":\"2026-01-01T00:00:01Z\"}\n",
+        )
+        .unwrap();
+
+        let report = probe(&dir.path().to_string_lossy(), Some("Hermes")).unwrap();
+        assert!(report.viable, "notes: {:?}", report.notes);
+        assert_eq!(report.layout, SourceLayout::JsonlFiles);
+        assert_eq!(report.fields.role.as_deref(), Some("role"));
+        assert_eq!(report.fields.content.as_deref(), Some("content"));
     }
 
     #[test]

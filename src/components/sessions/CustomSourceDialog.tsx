@@ -87,10 +87,11 @@ export function CustomSourceDialog({
       );
       setReport(result);
       if (!result.viable) {
+        const detail = result.notes.filter(Boolean).join("；");
         setError(
-          t("sessionManager.probeNotViable", {
+          `${t("sessionManager.probeNotViable", {
             defaultValue: "未能识别出可读取的消息，请核对下方字段映射",
-          }),
+          })}${detail ? `：${detail}` : ""}`,
         );
       }
     } catch (cause) {
