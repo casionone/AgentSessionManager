@@ -1,6 +1,15 @@
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Bot, Github, Minus, Moon, Sparkles, Square, Sun, X } from "lucide-react";
+import {
+  Bot,
+  Github,
+  Minus,
+  Moon,
+  Sparkles,
+  Square,
+  Sun,
+  X,
+} from "lucide-react";
 import appIcon from "@/icons/app-icon.png";
 import {
   APP_VERSION,

@@ -265,7 +265,10 @@ export const SessionDetailToolbar = memo(function SessionDetailToolbar({
                 disabled={isTagging}
               >
                 {isTagging ? (
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
                 ) : (
                   <Sparkles className="size-3.5" aria-hidden="true" />
                 )}
@@ -278,7 +281,8 @@ export const SessionDetailToolbar = memo(function SessionDetailToolbar({
             </TooltipTrigger>
             <TooltipContent>
               {t("sessionManager.tagSessionTooltip", {
-                defaultValue: "调用已配置的模型为当前会话生成语义标签（需先启用）",
+                defaultValue:
+                  "调用已配置的模型为当前会话生成语义标签（需先启用）",
               })}
             </TooltipContent>
           </Tooltip>

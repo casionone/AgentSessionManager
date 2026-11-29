@@ -31,12 +31,36 @@ interface ModelSettingsDialogProps {
 
 /** 常用模型预设：一键填入 base_url 与默认模型名。 */
 const PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
-  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { label: "Moonshot Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
-  { label: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
-  { label: "通义千问", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { label: "本地 Ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5" },
+  {
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+  },
+  {
+    label: "Moonshot Kimi",
+    baseUrl: "https://api.moonshot.cn/v1",
+    model: "moonshot-v1-8k",
+  },
+  {
+    label: "智谱 GLM",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-4-flash",
+  },
+  {
+    label: "通义千问",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: "qwen-plus",
+  },
+  {
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  {
+    label: "本地 Ollama",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5",
+  },
 ];
 
 export function ModelSettingsDialog({
@@ -75,28 +99,34 @@ export function ModelSettingsDialog({
 
   const models = settings.models ?? [];
 
-  const patchModel = useCallback((index: number, patch: Partial<ModelConfig>) => {
-    setSettings((prev) => {
-      const nextModels = [...(prev.models ?? [])];
-      nextModels[index] = { ...nextModels[index], ...patch };
-      return { ...prev, models: nextModels };
-    });
-  }, []);
+  const patchModel = useCallback(
+    (index: number, patch: Partial<ModelConfig>) => {
+      setSettings((prev) => {
+        const nextModels = [...(prev.models ?? [])];
+        nextModels[index] = { ...nextModels[index], ...patch };
+        return { ...prev, models: nextModels };
+      });
+    },
+    [],
+  );
 
-  const addModel = useCallback((preset?: { label: string; baseUrl: string; model: string }) => {
-    setSettings((prev) => ({
-      ...prev,
-      models: [
-        ...(prev.models ?? []),
-        {
-          name: preset?.label ?? "",
-          baseUrl: preset?.baseUrl ?? "",
-          model: preset?.model ?? "",
-          apiKey: "",
-        },
-      ],
-    }));
-  }, []);
+  const addModel = useCallback(
+    (preset?: { label: string; baseUrl: string; model: string }) => {
+      setSettings((prev) => ({
+        ...prev,
+        models: [
+          ...(prev.models ?? []),
+          {
+            name: preset?.label ?? "",
+            baseUrl: preset?.baseUrl ?? "",
+            model: preset?.model ?? "",
+            apiKey: "",
+          },
+        ],
+      }));
+    },
+    [],
+  );
 
   const removeModel = useCallback((index: number) => {
     setSettings((prev) => {
@@ -107,44 +137,45 @@ export function ModelSettingsDialog({
         taggingModelIndex:
           prev.taggingModelIndex === index
             ? undefined
-            : prev.taggingModelIndex !== undefined && prev.taggingModelIndex > index
+            : prev.taggingModelIndex !== undefined &&
+                prev.taggingModelIndex > index
               ? prev.taggingModelIndex - 1
               : prev.taggingModelIndex,
       };
     });
   }, []);
 
-  const handleTest = useCallback(async (index: number) => {
-    const config = models[index];
-    setTestingIndex(index);
-    try {
-      await sessionsApi.pingModel(config);
-      toast.success(
-        t("sessionManager.modelTestOk", { defaultValue: "连接成功" }),
-      );
-    } catch (error) {
-      toast.error(
-        t("sessionManager.modelTestFailed", {
-          defaultValue: "连接失败：{{error}}",
-          error: extractErrorMessage(error),
-        }),
-      );
-    } finally {
-      setTestingIndex(null);
-    }
-  }, [models, t]);
-
-  const requestEnableTagging = useCallback(
-    (checked: boolean) => {
-      if (checked) {
-        // 默认关闭 + 显式授权：勾选时先弹确认，说明内容会发送给模型。
-        setAuthorizeOpen(true);
-      } else {
-        setSettings((prev) => ({ ...prev, taggingEnabled: false }));
+  const handleTest = useCallback(
+    async (index: number) => {
+      const config = models[index];
+      setTestingIndex(index);
+      try {
+        await sessionsApi.pingModel(config);
+        toast.success(
+          t("sessionManager.modelTestOk", { defaultValue: "连接成功" }),
+        );
+      } catch (error) {
+        toast.error(
+          t("sessionManager.modelTestFailed", {
+            defaultValue: "连接失败：{{error}}",
+            error: extractErrorMessage(error),
+          }),
+        );
+      } finally {
+        setTestingIndex(null);
       }
     },
-    [],
+    [models, t],
   );
+
+  const requestEnableTagging = useCallback((checked: boolean) => {
+    if (checked) {
+      // 默认关闭 + 显式授权：勾选时先弹确认，说明内容会发送给模型。
+      setAuthorizeOpen(true);
+    } else {
+      setSettings((prev) => ({ ...prev, taggingEnabled: false }));
+    }
+  }, []);
 
   const handleSave = useCallback(async () => {
     setSaving(true);
@@ -152,7 +183,9 @@ export function ModelSettingsDialog({
       await sessionsApi.saveModelSettings(settings);
       await queryClient.invalidateQueries({ queryKey: ["modelSettings"] });
       toast.success(
-        t("sessionManager.modelSettingsSaved", { defaultValue: "模型配置已保存" }),
+        t("sessionManager.modelSettingsSaved", {
+          defaultValue: "模型配置已保存",
+        }),
       );
       onOpenChange(false);
     } catch (error) {
@@ -172,11 +205,14 @@ export function ModelSettingsDialog({
       <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            {t("sessionManager.modelSettingsTitle", { defaultValue: "模型配置" })}
+            {t("sessionManager.modelSettingsTitle", {
+              defaultValue: "模型配置",
+            })}
           </DialogTitle>
           <DialogDescription>
             {t("sessionManager.modelSettingsDesc", {
-              defaultValue: "配置用于会话语义打标的模型。支持所有 OpenAI 兼容端点。",
+              defaultValue:
+                "配置用于会话语义打标的模型。支持所有 OpenAI 兼容端点。",
             })}
           </DialogDescription>
         </DialogHeader>
@@ -209,7 +245,12 @@ export function ModelSettingsDialog({
                 + {preset.label}
               </Button>
             ))}
-            <Button type="button" variant="ghost" size="sm" onClick={() => addModel()}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => addModel()}
+            >
               <Plus className="size-3.5" />
               {t("sessionManager.modelCustom", { defaultValue: "自定义" })}
             </Button>
@@ -227,14 +268,19 @@ export function ModelSettingsDialog({
             <div key={index} className="space-y-3 rounded-lg border p-3">
               <div className="flex items-center justify-between">
                 <strong className="text-sm">
-                  {model.name || t("sessionManager.modelUntitled", { defaultValue: "未命名模型" })}
+                  {model.name ||
+                    t("sessionManager.modelUntitled", {
+                      defaultValue: "未命名模型",
+                    })}
                 </strong>
                 <div className="flex gap-1">
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    disabled={testingIndex === index || !model.baseUrl || !model.model}
+                    disabled={
+                      testingIndex === index || !model.baseUrl || !model.model
+                    }
                     onClick={() => void handleTest(index)}
                   >
                     {testingIndex === index ? (
@@ -248,7 +294,9 @@ export function ModelSettingsDialog({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label={t("sessionManager.modelRemove", { defaultValue: "移除模型" })}
+                    aria-label={t("sessionManager.modelRemove", {
+                      defaultValue: "移除模型",
+                    })}
                     onClick={() => removeModel(index)}
                   >
                     <Trash2 className="size-3.5" />
@@ -257,20 +305,28 @@ export function ModelSettingsDialog({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1 text-xs">
-                  <span>{t("sessionManager.modelName", { defaultValue: "名称" })}</span>
+                  <span>
+                    {t("sessionManager.modelName", { defaultValue: "名称" })}
+                  </span>
                   <input
                     className="w-full rounded border bg-background px-2 py-1.5 text-sm"
                     value={model.name ?? ""}
-                    onChange={(e) => patchModel(index, { name: e.target.value })}
+                    onChange={(e) =>
+                      patchModel(index, { name: e.target.value })
+                    }
                   />
                 </label>
                 <label className="space-y-1 text-xs">
-                  <span>{t("sessionManager.modelId", { defaultValue: "模型名" })}</span>
+                  <span>
+                    {t("sessionManager.modelId", { defaultValue: "模型名" })}
+                  </span>
                   <input
                     className="w-full rounded border bg-background px-2 py-1.5 text-sm"
                     value={model.model}
                     placeholder="deepseek-chat"
-                    onChange={(e) => patchModel(index, { model: e.target.value })}
+                    onChange={(e) =>
+                      patchModel(index, { model: e.target.value })
+                    }
                   />
                 </label>
               </div>
@@ -280,7 +336,9 @@ export function ModelSettingsDialog({
                   className="w-full rounded border bg-background px-2 py-1.5 text-sm"
                   value={model.baseUrl}
                   placeholder="https://api.deepseek.com/v1"
-                  onChange={(e) => patchModel(index, { baseUrl: e.target.value })}
+                  onChange={(e) =>
+                    patchModel(index, { baseUrl: e.target.value })
+                  }
                 />
               </label>
               <label className="block space-y-1 text-xs">
@@ -292,7 +350,9 @@ export function ModelSettingsDialog({
                   placeholder={t("sessionManager.modelApiKeyHint", {
                     defaultValue: "本地模型可留空",
                   })}
-                  onChange={(e) => patchModel(index, { apiKey: e.target.value })}
+                  onChange={(e) =>
+                    patchModel(index, { apiKey: e.target.value })
+                  }
                 />
               </label>
             </div>
@@ -302,7 +362,9 @@ export function ModelSettingsDialog({
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={Boolean(settings.taggingEnabled)}
-                onCheckedChange={(checked) => requestEnableTagging(checked === true)}
+                onCheckedChange={(checked) =>
+                  requestEnableTagging(checked === true)
+                }
               />
               <span>
                 {t("sessionManager.modelEnableTagging", {
@@ -312,7 +374,11 @@ export function ModelSettingsDialog({
             </label>
             {settings.taggingEnabled && (
               <label className="block space-y-1 text-xs">
-                <span>{t("sessionManager.modelTaggingModel", { defaultValue: "打标使用模型" })}</span>
+                <span>
+                  {t("sessionManager.modelTaggingModel", {
+                    defaultValue: "打标使用模型",
+                  })}
+                </span>
                 <select
                   className="w-full rounded border bg-background px-2 py-1.5 text-sm"
                   value={settings.taggingModelIndex ?? ""}
@@ -320,12 +386,16 @@ export function ModelSettingsDialog({
                     setSettings((prev) => ({
                       ...prev,
                       taggingModelIndex:
-                        e.target.value === "" ? undefined : Number(e.target.value),
+                        e.target.value === ""
+                          ? undefined
+                          : Number(e.target.value),
                     }))
                   }
                 >
                   <option value="">
-                    {t("sessionManager.modelSelectPlaceholder", { defaultValue: "请选择" })}
+                    {t("sessionManager.modelSelectPlaceholder", {
+                      defaultValue: "请选择",
+                    })}
                   </option>
                   {models.map((model, index) => (
                     <option key={index} value={index}>
@@ -358,11 +428,16 @@ export function ModelSettingsDialog({
                       type="button"
                       size="sm"
                       onClick={() => {
-                        setSettings((prev) => ({ ...prev, taggingEnabled: true }));
+                        setSettings((prev) => ({
+                          ...prev,
+                          taggingEnabled: true,
+                        }));
                         setAuthorizeOpen(false);
                       }}
                     >
-                      {t("sessionManager.modelAuthorizeConfirm", { defaultValue: "我已知晓，开启" })}
+                      {t("sessionManager.modelAuthorizeConfirm", {
+                        defaultValue: "我已知晓，开启",
+                      })}
                     </Button>
                     <Button
                       type="button"
@@ -370,7 +445,9 @@ export function ModelSettingsDialog({
                       variant="ghost"
                       onClick={() => setAuthorizeOpen(false)}
                     >
-                      {t("sessionManager.modelAuthorizeCancel", { defaultValue: "取消" })}
+                      {t("sessionManager.modelAuthorizeCancel", {
+                        defaultValue: "取消",
+                      })}
                     </Button>
                   </div>
                 </div>
@@ -380,10 +457,18 @@ export function ModelSettingsDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => onOpenChange(false)}
+          >
             {t("sessionManager.modelCancel", { defaultValue: "取消" })}
           </Button>
-          <Button type="button" disabled={saving} onClick={() => void handleSave()}>
+          <Button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+          >
             {saving && <Loader2 className="size-4 animate-spin" />}
             {t("sessionManager.modelSave", { defaultValue: "保存" })}
           </Button>

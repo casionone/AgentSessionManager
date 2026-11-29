@@ -1,7 +1,10 @@
 import type { ArchiveEntry, SessionMeta } from "@/types";
 import { sessionsApi } from "@/lib/api/sessions";
 import { getAgentReaderStyle } from "./reader/agentStyles";
-import { transcriptToMarkdown, type MarkdownExportOptions } from "./reader/exportMarkdown";
+import {
+  transcriptToMarkdown,
+  type MarkdownExportOptions,
+} from "./reader/exportMarkdown";
 import { buildTurns } from "./reader/turns";
 import { formatSessionTitle, getProviderLabel } from "./utils";
 import type { Translate } from "./reader/toolSummary";
@@ -25,7 +28,8 @@ export interface ExportAllDeps {
 /** 每个会话导出的相对路径（zip 内按 Agent / 项目组织）。 */
 const entryPathFor = (meta: SessionMeta): string => {
   const agent = (meta.providerId || "unknown").replace(/[\\/:*?"<>|]+/g, "_");
-  const project = (meta.projectName || "").replace(/[\\/:*?"<>|]+/g, "_") || "default";
+  const project =
+    (meta.projectName || "").replace(/[\\/:*?"<>|]+/g, "_") || "default";
   const filename = sanitizeMdFilename(meta);
   return `${agent}/${project}/${filename}`;
 };
@@ -61,7 +65,11 @@ const sessionToEntry = async (
     const messages = await sessionsApi.streamMessages(providerId, sourcePath);
     const turns = buildTurns(messages, { style });
     if (turns.length === 0) return null;
-    const content = transcriptToMarkdown(formatSessionTitle(meta), turns, options);
+    const content = transcriptToMarkdown(
+      formatSessionTitle(meta),
+      turns,
+      options,
+    );
     return { path: entryPathFor(meta), content };
   } catch {
     // 单条读取失败不影响其余会话导出。
