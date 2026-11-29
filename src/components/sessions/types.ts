@@ -15,7 +15,9 @@ export type ProviderFilter =
   | "openclaw"
   | "opencode"
   | "zcode"
-  | "pi";
+  | "pi"
+  // 探索功能动态添加的 provider id；保留上面的字面量以获得编辑器提示。
+  | (string & {});
 
 export type SessionStatusFilter =
   | "all"

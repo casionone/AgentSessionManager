@@ -2,7 +2,10 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ContentRef,
   ContentSearchResult,
+  CustomSource,
+  CustomSourceConfig,
   ImageRef,
+  ProbeReport,
   SessionIndexStatus,
   SessionMessage,
   SessionMeta,
@@ -358,5 +361,28 @@ export const sessionsApi = {
       defaultDir,
       content,
     });
+  },
+
+  /** 探测本机路径能否作为第三方 Agent 的只读会话源。 */
+  async probeAgentSource(
+    input: string,
+    componentName?: string,
+  ): Promise<ProbeReport> {
+    return await invoke<ProbeReport>("probe_agent_source", {
+      input,
+      componentName: componentName?.trim() || undefined,
+    });
+  },
+
+  async listCustomSources(): Promise<CustomSourceConfig> {
+    return await invoke<CustomSourceConfig>("list_custom_sources");
+  },
+
+  async saveCustomSource(source: CustomSource): Promise<CustomSourceConfig> {
+    return await invoke<CustomSourceConfig>("save_custom_source", { source });
+  },
+
+  async removeCustomSource(id: string): Promise<CustomSourceConfig> {
+    return await invoke<CustomSourceConfig>("remove_custom_source", { id });
   },
 };

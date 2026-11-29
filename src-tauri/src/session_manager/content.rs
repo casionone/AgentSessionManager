@@ -90,6 +90,21 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         let (db, session_id) =
             super::providers::opencode::validate_sqlite_source_for_content(source_path)?;
         SourceLocation::Sqlite { db, session_id }
+    } else if source_path.starts_with("custom:") {
+        // 自定义源不产出 ContentRef，这里仍走同一套根目录 + 符号链接校验，
+        // 防止伪造的 source_path 借道内容读取越过 descriptor 声明的目录。
+        let (_, path) = super::providers::custom::validate_source(provider_id, source_path)?;
+        let canonical = validated_file_source(provider_id, &path.to_string_lossy())?;
+        let roots = provider_roots(provider_id)?;
+        let root = roots
+            .into_iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .find(|r| canonical.starts_with(r))
+            .ok_or_else(|| OUTSIDE.to_string())?;
+        SourceLocation::Path {
+            path: canonical,
+            root,
+        }
     } else {
         let canonical = validated_file_source(provider_id, source_path)?;
         let roots = provider_roots(provider_id)?;

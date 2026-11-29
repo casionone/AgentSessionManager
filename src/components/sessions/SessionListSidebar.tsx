@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Boxes,
   CalendarClock,
+  Compass,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -83,6 +84,8 @@ interface SessionListSidebarProps {
   sessionsError: unknown;
   scanWarnings: string[];
   onRescan: () => void;
+  onOpenCustomSources: () => void;
+  customProviderIds: string[];
   deletableFilteredSessions: SessionMeta[];
   selectedDeletableSessions: SessionMeta[];
   allFilteredSelected: boolean;
@@ -146,6 +149,8 @@ export function SessionListSidebar({
   sessionsError,
   scanWarnings,
   onRescan,
+  onOpenCustomSources,
+  customProviderIds,
   deletableFilteredSessions,
   selectedDeletableSessions,
   allFilteredSelected,
@@ -346,6 +351,13 @@ export function SessionListSidebar({
       statusCounts.child >
       0 || statusFilter !== "all";
   const paginationResetKey = `${providerFilter}\u0000${statusFilter}\u0000${searchTerms.join(" ")}\u0000${listViewMode}\u0000${contentSearchEnabled}`;
+  const providerFilterOptions = useMemo(() => {
+    const builtins = new Set<string>(PROVIDER_FILTER_ORDER);
+    return [
+      ...PROVIDER_FILTER_ORDER,
+      ...customProviderIds.filter((id) => !builtins.has(id)),
+    ];
+  }, [customProviderIds]);
 
   return (
     <div className="asm-list" onContextMenu={(event) => event.preventDefault()}>
@@ -402,7 +414,7 @@ export function SessionListSidebar({
                 </span>
               </div>
             </SelectItem>
-            {PROVIDER_FILTER_ORDER.map((providerId) => (
+            {providerFilterOptions.map((providerId) => (
               <SelectItem
                 key={providerId}
                 value={providerId}
@@ -508,6 +520,27 @@ export function SessionListSidebar({
             </TooltipContent>
           </Tooltip>
         )}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="asm-list-tool-button"
+              aria-label={t("sessionManager.exploreAgentTitle", {
+                defaultValue: "探索第三方 Agent",
+              })}
+              onClick={onOpenCustomSources}
+            >
+              <Compass className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t("sessionManager.exploreAgentTitle", {
+              defaultValue: "探索第三方 Agent",
+            })}
+          </TooltipContent>
+        </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

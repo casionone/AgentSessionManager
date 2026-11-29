@@ -18,6 +18,61 @@ export interface SessionMeta {
   sourcePath?: string;
 }
 
+/** 「探索」功能探测出的第三方 Agent 会话源布局。 */
+export type CustomSourceLayout = "json_files" | "jsonl_files" | "sqlite";
+
+export interface CustomFieldMap {
+  role?: string | null;
+  content?: string | null;
+  timestamp?: string | null;
+  messageId?: string | null;
+  title?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  messagesKey?: string | null;
+}
+
+export interface CustomSqliteMap {
+  conversationTable?: string | null;
+  conversationIdColumn?: string | null;
+  titleColumn?: string | null;
+  updatedColumn?: string | null;
+  messageTable?: string | null;
+  messageRefColumn?: string | null;
+  messageTimeColumn?: string | null;
+}
+
+/** 已保存的第三方 Agent 会话源 descriptor。 */
+export interface CustomSource {
+  id: string;
+  name: string;
+  root: string;
+  layout: CustomSourceLayout;
+  fields: CustomFieldMap;
+  sqlite?: CustomSqliteMap | null;
+  confidence: number;
+  enabled: boolean;
+}
+
+/** 探测结果，尚未保存。 */
+export interface ProbeReport {
+  path: string;
+  suggestedName: string;
+  suggestedId: string;
+  layout: CustomSourceLayout;
+  fields: CustomFieldMap;
+  sqlite?: CustomSqliteMap | null;
+  confidence: number;
+  sampleCount: number;
+  messageCount: number;
+  notes: string[];
+  viable: boolean;
+}
+
+export interface CustomSourceConfig {
+  sources: CustomSource[];
+}
+
 export type ToolKind =
   | "shell"
   | "read"

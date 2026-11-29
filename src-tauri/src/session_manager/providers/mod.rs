@@ -5,6 +5,7 @@ pub mod codebuddy;
 pub mod codex;
 pub(crate) mod codex_items;
 pub mod copilot;
+pub mod custom;
 pub mod deepseek;
 pub mod gemini;
 pub mod grokbuild;

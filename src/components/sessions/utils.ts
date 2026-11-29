@@ -170,11 +170,20 @@ export const formatRelativeTime = (
   return new Date(value).toLocaleDateString();
 };
 
+/** 探索功能添加的自定义来源显示名，按 id 注册后供全站标签使用。 */
+let customProviderNames: Record<string, string> = {};
+
+export const setCustomProviderNames = (names: Record<string, string>) => {
+  customProviderNames = names;
+};
+
 export const getProviderLabel = (
   providerId: string,
   t: (key: string, options?: Record<string, unknown>) => string,
 ) => {
   const normalized = providerId.toLocaleLowerCase();
+  const customName = customProviderNames[normalized];
+  if (customName) return customName;
   const labels: Record<string, string> = {
     codex: "Codex",
     claude: "Claude Code",

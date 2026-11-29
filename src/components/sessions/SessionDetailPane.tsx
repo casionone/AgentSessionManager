@@ -191,6 +191,8 @@ export interface SessionDetailPaneProps {
   deletableFilteredCount?: number;
   allFilteredSelected?: boolean;
   selectedDeletableCount: number;
+  /** 自定义探索来源只读，禁用单条删除。 */
+  canDeleteSelected?: boolean;
   isDeleting: boolean;
   onEnterSelectionMode?: () => void;
   onExitSelectionMode?: () => void;
@@ -224,6 +226,7 @@ export function SessionDetailPane({
   deletableFilteredCount = 0,
   allFilteredSelected = false,
   selectedDeletableCount,
+  canDeleteSelected = true,
   isDeleting,
   onEnterSelectionMode,
   onExitSelectionMode,
@@ -1423,7 +1426,11 @@ export function SessionDetailPane({
                             variant="ghost"
                             className="asm-delete-btn h-7 gap-1.5 px-2.5 text-xs"
                             onClick={() => onSingleDelete(selectedSession)}
-                            disabled={!selectedSession.sourcePath || isDeleting}
+                            disabled={
+                              !canDeleteSelected ||
+                              !selectedSession.sourcePath ||
+                              isDeleting
+                            }
                           >
                             <Trash2 className="size-3.5" />
                             <span>

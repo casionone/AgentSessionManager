@@ -22,7 +22,7 @@ import { piKeys } from "@/lib/query/pi";
 import { piApi } from "@/lib/api/pi";
 import { sessionsApi } from "@/lib/api/sessions";
 import { copyText } from "@/lib/clipboard";
-import type { SessionMessage, SessionMeta } from "@/types";
+import type { CustomSource, SessionMessage, SessionMeta } from "@/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn, safeLocalStorageGet, safeLocalStorageSet } from "@/lib/utils";
@@ -34,6 +34,7 @@ import {
 import { useTheme } from "@/components/theme-provider";
 import { AppLaunchSplash, useAppLaunchSplash } from "./AppLaunchSplash";
 import { AppTitleBar } from "./AppTitleBar";
+import { CustomSourceDialog } from "./CustomSourceDialog";
 import { SessionListSidebar } from "./SessionListSidebar";
 import {
   SessionDetailPane,
@@ -59,7 +60,9 @@ import {
   getSessionKey,
   groupSessionsByProviderAndDirectory,
   groupSessionsByTime,
+  setCustomProviderNames,
 } from "./utils";
+const EMPTY_CUSTOM_SOURCES: CustomSource[] = [];
 
 const SESSION_LIST_VIEW_MODE_STORAGE_KEY = "agent-session-manager.listViewMode";
 const SESSION_GROUP_EXPANSION_STORAGE_KEY =
@@ -208,8 +211,25 @@ export function SessionManagerPage({ appId }: { appId: string }) {
     () => new Set(),
   );
   const [selectionMode, setSelectionMode] = useState(false);
+  const [customSourcesOpen, setCustomSourcesOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
     useState<AvailableUpdate | null>(null);
+
+  const customSourcesQuery = useQuery({
+    queryKey: ["customSources"],
+    queryFn: () => sessionsApi.listCustomSources(),
+    staleTime: 10 * 1000,
+  });
+  const customSources = customSourcesQuery.data?.sources ?? EMPTY_CUSTOM_SOURCES;
+  const customProviderIds = useMemo(
+    () => customSources.filter((source) => source.enabled).map((source) => source.id),
+    [customSources],
+  );
+  useEffect(() => {
+    setCustomProviderNames(
+      Object.fromEntries(customSources.map((source) => [source.id, source.name])),
+    );
+  }, [customSources]);
 
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>(
     appId as ProviderFilter,
@@ -869,8 +889,13 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   );
 
   const deletableFilteredSessions = useMemo(
-    () => filteredSessions.filter((session) => Boolean(session.sourcePath)),
-    [filteredSessions],
+    () =>
+      filteredSessions.filter(
+        (session) =>
+          Boolean(session.sourcePath) &&
+          !customProviderIds.includes(session.providerId),
+      ),
+    [customProviderIds, filteredSessions],
   );
 
   const selectedSessions = useMemo(
@@ -904,8 +929,13 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   }, [dataUpdatedAt]);
 
   const selectedDeletableSessions = useMemo(
-    () => selectedSessions.filter((session) => Boolean(session.sourcePath)),
-    [selectedSessions],
+    () =>
+      selectedSessions.filter(
+        (session) =>
+          Boolean(session.sourcePath) &&
+          !customProviderIds.includes(session.providerId),
+      ),
+    [customProviderIds, selectedSessions],
   );
 
   useEffect(() => {
@@ -1027,9 +1057,10 @@ export function SessionManagerPage({ appId }: { appId: string }) {
 
   const handleSingleDelete = useCallback(
     (session: SessionMeta) => {
+      if (customProviderIds.includes(session.providerId)) return;
       deletion.openDeleteDialog([session]);
     },
-    [deletion],
+    [customProviderIds, deletion],
   );
 
   const exitSelectionMode = useCallback(() => {
@@ -1300,6 +1331,8 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                 sessionsError={sessionsError}
                 scanWarnings={scanWarnings}
                 onRescan={() => void handleRescan()}
+                onOpenCustomSources={() => setCustomSourcesOpen(true)}
+                customProviderIds={customProviderIds}
                 deletableFilteredSessions={deletableFilteredSessions}
                 selectedDeletableSessions={selectedDeletableSessions}
                 allFilteredSelected={allFilteredSelected}
@@ -1371,6 +1404,10 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                 deletableFilteredCount={deletableFilteredSessions.length}
                 allFilteredSelected={allFilteredSelected}
                 selectedDeletableCount={selectedDeletableSessions.length}
+                canDeleteSelected={
+                  !selectedSession ||
+                  !customProviderIds.includes(selectedSession.providerId)
+                }
                 isDeleting={deletion.isDeleting}
                 onEnterSelectionMode={() => setSelectionMode(true)}
                 onExitSelectionMode={exitSelectionMode}
@@ -1403,6 +1440,12 @@ export function SessionManagerPage({ appId }: { appId: string }) {
           variant="destructive"
           onConfirm={() => void deletion.handleDeleteConfirm()}
           onCancel={deletion.closeDeleteDialog}
+        />
+
+        <CustomSourceDialog
+          open={customSourcesOpen}
+          onOpenChange={setCustomSourcesOpen}
+          onChanged={() => void handleRescan()}
         />
       </div>
     </TooltipProvider>

@@ -223,6 +223,53 @@ async fn get_pi_session_discovery(
         .map_err(|error| format!("读取 Pi 会话配置失败：{error}"))
 }
 
+/// 探测一个本机路径，推断它能否作为第三方 Agent 的只读会话源。
+#[tauri::command]
+async fn probe_agent_source(
+    input: String,
+    #[allow(non_snake_case)] componentName: Option<String>,
+) -> Result<session_manager::descriptor::ProbeReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::probe::resolve_and_probe(&input, componentName.as_deref())
+    })
+    .await
+    .map_err(|error| format!("探测失败：{error}"))?
+}
+
+/// 列出已保存的第三方 Agent 会话源（同时从磁盘刷新进程内注册表）。
+#[tauri::command]
+async fn list_custom_sources() -> Result<session_manager::descriptor::CustomSourceConfig, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::providers::custom::load_config)
+        .await
+        .map_err(|error| format!("读取自定义 Agent 配置失败：{error}"))?
+}
+
+#[tauri::command]
+async fn save_custom_source(
+    source: session_manager::descriptor::CustomSource,
+) -> Result<session_manager::descriptor::CustomSourceConfig, String> {
+    let config = tauri::async_runtime::spawn_blocking(move || {
+        session_manager::providers::custom::upsert_source(source)
+    })
+    .await
+    .map_err(|error| format!("保存自定义 Agent 失败：{error}"))??;
+    session_manager::cache::global().clear();
+    Ok(config)
+}
+
+#[tauri::command]
+async fn remove_custom_source(
+    id: String,
+) -> Result<session_manager::descriptor::CustomSourceConfig, String> {
+    let config = tauri::async_runtime::spawn_blocking(move || {
+        session_manager::providers::custom::remove_source(&id)
+    })
+    .await
+    .map_err(|error| format!("移除自定义 Agent 失败：{error}"))??;
+    session_manager::cache::global().clear();
+    Ok(config)
+}
+
 #[tauri::command]
 async fn sync_session_index(
     app: tauri::AppHandle,
@@ -509,6 +556,10 @@ pub fn run() {
                 app.handle().exit(0);
                 return Ok(());
             }
+            // 启动时加载探索功能保存的 descriptor；配置损坏不应阻止应用打开。
+            if let Err(error) = session_manager::providers::custom::load_config() {
+                eprintln!("加载自定义 Agent 配置失败：{error}");
+            }
             let menu = tray::create_tray_menu(app.handle())?;
             let mut tray_builder = TrayIconBuilder::with_id(tray::TRAY_ID)
                 .tooltip("Agent会话管理")
@@ -535,6 +586,10 @@ pub fn run() {
             delete_session,
             delete_sessions,
             get_pi_session_discovery,
+            probe_agent_source,
+            list_custom_sources,
+            save_custom_source,
+            remove_custom_source,
             sync_session_index,
             search_session_content,
             cancel_session_content_search,
