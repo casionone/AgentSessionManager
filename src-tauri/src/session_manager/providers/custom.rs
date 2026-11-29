@@ -1,16 +1,17 @@
 //! 通用第三方 Agent 会话解析器（只读）。
 //!
 //! 读取由「探索」功能生成的 [`CustomSource`] descriptor，按其中的布局与字段映射
-//! 解析会话。支持两类布局：
+//! 解析会话。支持三类布局：
 //! - `JsonFiles`：目录内多个 JSON 会话文件，每个含消息数组；
-//! - `JsonlFiles`：目录内多个 JSONL 文件，每行一条消息。
+//! - `JsonlFiles`：目录内多个 JSONL 文件，每行一条消息；
+//! - `Sqlite`：会话表 + 消息表，按外键关联（只读打开，保留 WAL）。
 //!
-//! SQLite 布局暂不在此实现（探测仍会报告，但保存后不会产出会话）。
 //! 本解析器不修改任何原始数据，也不提供删除能力。
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::session_manager::descriptor::{
@@ -172,6 +173,9 @@ pub fn scan_sessions_for(source: &CustomSource) -> Vec<SessionMeta> {
     if !root.is_dir() {
         return Vec::new();
     }
+    if source.layout == SourceLayout::Sqlite {
+        return scan_sqlite_source(source).unwrap_or_default();
+    }
     let files = collect_files(&root, source.layout);
     let mut sessions = Vec::new();
     for path in files.into_iter().take(MAX_SESSIONS) {
@@ -212,13 +216,179 @@ fn source_ref(provider_id: &str, path: &Path) -> String {
     format!("custom:{}:{}", provider_id, path.to_string_lossy())
 }
 
+/// SQLite 一个库里有多段会话，引用里额外带会话 ID。
+fn source_ref_with_session(provider_id: &str, path: &Path, session_id: &str) -> String {
+    format!(
+        "custom:{}:{}#{}",
+        provider_id,
+        path.to_string_lossy(),
+        session_id
+    )
+}
+
+fn session_id_from_ref(source: &str) -> Option<String> {
+    let rest = source.strip_prefix("custom:")?;
+    let (_, raw) = rest.split_once(':')?;
+    let (_, id) = raw.split_once('#')?;
+    (!id.is_empty() && is_safe_session_id(id)).then(|| id.to_string())
+}
+
 fn parse_source_ref(source: &str) -> Option<(String, PathBuf)> {
     let rest = source.strip_prefix("custom:")?;
     let (id, raw) = rest.split_once(':')?;
+    // 会话 ID 后缀不属于路径。
+    let raw = raw.split('#').next().unwrap_or(raw);
     if !is_safe_session_id(id) || raw.is_empty() {
         return None;
     }
     Some((id.to_string(), PathBuf::from(raw)))
+}
+
+fn open_sqlite(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("无法打开 SQLite 会话库：{e}"))
+}
+
+fn value_to_string(value: &rusqlite::types::Value) -> Option<String> {
+    match value {
+        rusqlite::types::Value::Text(text) => Some(text.clone()),
+        rusqlite::types::Value::Integer(number) => Some(number.to_string()),
+        rusqlite::types::Value::Real(number) => Some(number.to_string()),
+        rusqlite::types::Value::Blob(_) | rusqlite::types::Value::Null => None,
+    }
+}
+
+fn timestamp_from_value(value: &rusqlite::types::Value) -> Option<i64> {
+    value_to_string(value).and_then(|text| parse_timestamp_to_ms(&Value::String(text)))
+}
+
+fn column_index(names: &[String], name: Option<&str>) -> Option<usize> {
+    let name = name?;
+    names
+        .iter()
+        .position(|candidate| candidate.eq_ignore_ascii_case(name))
+}
+
+fn scan_sqlite_source(source: &CustomSource) -> Result<Vec<SessionMeta>, String> {
+    let mut files = Vec::new();
+    let _ = collect_files_where_checked(
+        &source.root_path(),
+        |path| {
+            path.extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|ext| matches!(ext, "db" | "sqlite" | "sqlite3"))
+        },
+        &mut files,
+    );
+    files.sort();
+    let mut sessions = Vec::new();
+    for path in files.into_iter().take(MAX_SESSIONS) {
+        sessions.extend(scan_sqlite_file(source, &path)?);
+    }
+    Ok(sessions)
+}
+
+fn scan_sqlite_file(source: &CustomSource, path: &Path) -> Result<Vec<SessionMeta>, String> {
+    let connection = open_sqlite(path)?;
+    let map = source
+        .sqlite
+        .as_ref()
+        .ok_or_else(|| "SQLite 自定义源缺少字段映射".to_string())?;
+    let mut sessions = Vec::new();
+
+    if let Some(table) = map.conversation_table.as_deref() {
+        let sql = format!(
+            "SELECT * FROM {} LIMIT {}",
+            super::utils::quote_sqlite_identifier(table),
+            MAX_SESSIONS
+        );
+        let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
+        let names: Vec<String> = statement
+            .column_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let id_index = column_index(
+            &names,
+            Some(
+                map.conversation_id_column
+                    .as_deref()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("id"),
+            ),
+        )
+        .ok_or_else(|| format!("会话表 {table} 缺少 ID 列"))?;
+        let title_index = column_index(&names, map.title_column.as_deref());
+        let time_index = column_index(&names, map.updated_column.as_deref());
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, rusqlite::types::Value>(id_index)?,
+                    title_index
+                        .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                        .transpose()?,
+                    time_index
+                        .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                        .transpose()?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id, title, time) = row.map_err(|e| e.to_string())?;
+            let Some(id) = value_to_string(&id).filter(|id| is_safe_session_id(id)) else {
+                continue;
+            };
+            let updated = time.as_ref().and_then(timestamp_from_value);
+            sessions.push(SessionMeta {
+                provider_id: source.id.clone(),
+                session_id: id.clone(),
+                residual: false,
+                parent_session_id: None,
+                archived: false,
+                cleanup_pending: false,
+                sidebar_section: None,
+                title: title
+                    .as_ref()
+                    .and_then(value_to_string)
+                    .map(|title| truncate_summary(&title, TITLE_MAX_CHARS)),
+                summary: None,
+                project_name: Some(source.name.clone()),
+                project_dir: Some(source.root.clone()),
+                created_at: updated,
+                last_active_at: updated,
+                source_path: Some(source_ref_with_session(&source.id, path, &id)),
+            });
+        }
+    }
+
+    if sessions.is_empty() {
+        // 没有会话表（或表为空）时，把整库当成一段会话。
+        sessions.push(SessionMeta {
+            provider_id: source.id.clone(),
+            session_id: "default".to_string(),
+            residual: false,
+            parent_session_id: None,
+            archived: false,
+            cleanup_pending: false,
+            sidebar_section: None,
+            title: Some(
+                path.file_stem()
+                    .and_then(|v| v.to_str())
+                    .unwrap_or(&source.name)
+                    .to_string(),
+            ),
+            summary: None,
+            project_name: Some(source.name.clone()),
+            project_dir: Some(source.root.clone()),
+            created_at: None,
+            last_active_at: None,
+            source_path: Some(source_ref_with_session(&source.id, path, "default")),
+        });
+    }
+    Ok(sessions)
 }
 
 /// 校验 source 归属：provider_id 必须与自定义源的 id 一致，且路径在该源根下。
@@ -239,6 +409,9 @@ pub fn validate_source(provider_id: &str, source: &str) -> Result<(CustomSource,
 
 pub fn load_messages(provider_id: &str, source: &str) -> Result<Vec<SessionMessage>, String> {
     let (source_def, path) = validate_source(provider_id, source)?;
+    if source_def.layout == SourceLayout::Sqlite {
+        return load_sqlite_messages(&source_def, source, &path);
+    }
     if std::fs::metadata(&path)
         .map_err(|e| format!("读取会话文件失败：{e}"))?
         .len()
@@ -249,8 +422,110 @@ pub fn load_messages(provider_id: &str, source: &str) -> Result<Vec<SessionMessa
     match source_def.layout {
         SourceLayout::JsonFiles => load_json_messages(&source_def, &path),
         SourceLayout::JsonlFiles => load_jsonl_messages(&source_def, &path),
-        SourceLayout::Sqlite => Err("SQLite 布局的自定义源暂不支持正文读取".to_string()),
+        SourceLayout::Sqlite => unreachable!(),
     }
+}
+
+fn normalize_role(raw: &str) -> String {
+    let lowered = raw.to_ascii_lowercase();
+    if lowered.contains("user") || lowered.contains("human") {
+        "user"
+    } else if lowered.contains("system") {
+        "system"
+    } else if lowered.contains("tool") {
+        "tool"
+    } else {
+        "assistant"
+    }
+    .to_string()
+}
+
+fn load_sqlite_messages(
+    source: &CustomSource,
+    source_path: &str,
+    path: &Path,
+) -> Result<Vec<SessionMessage>, String> {
+    let connection = open_sqlite(path)?;
+    let map = source
+        .sqlite
+        .as_ref()
+        .ok_or_else(|| "SQLite 自定义源缺少字段映射".to_string())?;
+    let table = map
+        .message_table
+        .as_deref()
+        .ok_or_else(|| "SQLite 自定义源缺少消息表".to_string())?;
+    let session_id = session_id_from_ref(source_path);
+    let (sql, params): (String, Vec<String>) = match (map.message_ref_column.as_deref(), session_id)
+    {
+        (Some(column), Some(id)) if !column.is_empty() => (
+            format!(
+                "SELECT * FROM {} WHERE CAST({} AS TEXT) = ?1 LIMIT {}",
+                super::utils::quote_sqlite_identifier(table),
+                super::utils::quote_sqlite_identifier(column),
+                MAX_SESSIONS * 100
+            ),
+            vec![id],
+        ),
+        _ => (
+            format!(
+                "SELECT * FROM {} LIMIT {}",
+                super::utils::quote_sqlite_identifier(table),
+                MAX_SESSIONS * 100
+            ),
+            Vec::new(),
+        ),
+    };
+    let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
+    let names: Vec<String> = statement
+        .column_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let role_index = column_index(
+        &names,
+        Some(source.fields.role.as_deref().unwrap_or("role")),
+    );
+    let content_index = column_index(
+        &names,
+        Some(source.fields.content.as_deref().unwrap_or("content")),
+    );
+    let time_index = column_index(&names, source.fields.timestamp.as_deref());
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                role_index
+                    .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                    .transpose()?,
+                content_index
+                    .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                    .transpose()?,
+                time_index
+                    .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                    .transpose()?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut messages = Vec::new();
+    for row in rows {
+        let (role, content, time) = row.map_err(|e| e.to_string())?;
+        let Some(text) = content.as_ref().and_then(value_to_string) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let role = role
+            .as_ref()
+            .and_then(value_to_string)
+            .map(|value| normalize_role(&value))
+            .unwrap_or_else(|| "assistant".to_string());
+        let ts = time.as_ref().and_then(timestamp_from_value);
+        let mut message = SessionMessage::from_blocks(role, ts, vec![SessionBlock::text(text)]);
+        message.id = Some(messages.len().to_string());
+        messages.push(message);
+    }
+    assign_turn_ids(&mut messages);
+    Ok(messages)
 }
 
 fn ts_from(fields: &FieldMap, obj: &Value, fallback: Option<i64>) -> Option<i64> {
@@ -469,6 +744,7 @@ fn scan_jsonl_file(source: &CustomSource, path: &Path) -> Result<SessionMeta, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_manager::descriptor::SqliteMap;
 
     #[test]
     fn source_ref_roundtrip() {
@@ -500,6 +776,57 @@ mod tests {
         source.id = "my-agent".to_string();
         source.root = "relative/path".to_string();
         assert!(validate_descriptor(&source).is_err());
+    }
+
+    #[test]
+    fn scans_and_reads_sqlite_custom_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sessions.db");
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, updated_at TEXT);
+                 CREATE TABLE messages (id INTEGER, conversation_id TEXT, role TEXT, content TEXT, timestamp TEXT);
+                 INSERT INTO conversations VALUES ('abc-123', '演示会话', '2026-01-01T00:00:00Z');
+                 INSERT INTO messages VALUES (1, 'abc-123', 'user', '你好', '2026-01-01T00:00:01Z');
+                 INSERT INTO messages VALUES (2, 'abc-123', 'assistant', '你好呀', '2026-01-01T00:00:02Z');",
+            )
+            .unwrap();
+        drop(connection);
+
+        let source = CustomSource {
+            id: "demo-agent".to_string(),
+            name: "Demo Agent".to_string(),
+            root: dir.path().to_string_lossy().to_string(),
+            layout: SourceLayout::Sqlite,
+            fields: FieldMap {
+                role: Some("role".to_string()),
+                content: Some("content".to_string()),
+                timestamp: Some("timestamp".to_string()),
+                ..Default::default()
+            },
+            sqlite: Some(SqliteMap {
+                conversation_table: Some("conversations".to_string()),
+                conversation_id_column: Some("id".to_string()),
+                title_column: Some("title".to_string()),
+                updated_column: Some("updated_at".to_string()),
+                message_table: Some("messages".to_string()),
+                message_ref_column: Some("conversation_id".to_string()),
+                message_time_column: Some("timestamp".to_string()),
+            }),
+            confidence: 90,
+            enabled: true,
+        };
+        set_sources(vec![source.clone()]);
+
+        let sessions = scan_sqlite_source(&source).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, "abc-123");
+        let source_path = sessions[0].source_path.as_deref().unwrap();
+        let messages = load_messages("demo-agent", source_path).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, "user");
+        assert_eq!(messages[1].content, "你好呀");
     }
 
     #[test]

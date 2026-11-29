@@ -37,7 +37,7 @@
 ## ✨ 主要特性
 
 - 🔍 **十六种 AI Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build、Halo、WeWorker、AstrBot** 的本地会话记录、父子代理谱系与项目目录绑定。其中 Halo、WeWorker 与 AstrBot 为只读接入（浏览、结构化阅读与全文检索），删除请在原工具中完成。
-- 🧭 **第三方 Agent 探索接入（只读）**：侧边栏工具条的「探索」按钮可探测本机 JSON / JSONL / SQLite 会话数据，也可输入组件名或代码仓库地址（自动解析本机常见安装位置）。探测结果展示置信度、样本数与字段映射，确认后保存为 descriptor 并立即出现在 Agent 筛选与会话列表中，无需重新编译。自定义源只读，不修改原始数据，也不支持在此删除；配置保存在本机应用数据目录的 `custom-sources.json`。
+- 🧭 **第三方 Agent 探索接入（只读）**：侧边栏工具条的「探索」按钮可探测本机 JSON / JSONL / SQLite 会话数据，也可输入组件名或代码仓库地址（自动解析本机常见安装位置）。探测结果展示置信度、样本数与字段映射，确认后保存为 descriptor 并立即出现在 Agent 筛选与会话列表中，无需重新编译；JSON / JSONL / SQLite 三种布局均可解析正文，SQLite 按只读方式打开并保留 WAL。自定义源只读，不修改原始数据，也不支持在此删除；配置保存在本机应用数据目录的 `custom-sources.json`。
 - 🧠 **两段式思维链与结构化阅读引擎**：
   - 按各 Agent 原生视觉风格呈现推理块（`✻ 思考中…` / `• 推理` / `✦ 想法` / `Thought` / `Thinking…`），默认单行展示摘要、字数与耗时，点击展开预览并可经 `ContentRef` 按需分页拉取最高 2 MB 完整推理正文；加密推理块静态标识「思考内容不可见」。
   - 顶栏 **`全部 | 对话 | 改动`** 三态视图与会话内搜索、Markdown 复制及 `.md` 导出全链路联动（切至 `对话` 一键呈现纯净问答，切至 `改动` 聚焦代码修改清单）。
