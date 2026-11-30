@@ -73,7 +73,9 @@ export function ModelSettingsDialog({
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingIndex, setTestingIndex] = useState<number | null>(null);
-  const [authorizeTarget, setAuthorizeTarget] = useState<"tagging" | "evolution" | null>(null);
+  const [authorizeTarget, setAuthorizeTarget] = useState<
+    "tagging" | "evolution" | null
+  >(null);
 
   const settingsQuery = useQuery({
     queryKey: ["modelSettings"],
@@ -444,18 +446,23 @@ export function ModelSettingsDialog({
                       setSettings((prev) => ({
                         ...prev,
                         evolutionModelIndex:
-                          e.target.value === "" ? undefined : Number(e.target.value),
+                          e.target.value === ""
+                            ? undefined
+                            : Number(e.target.value),
                       }))
                     }
                   >
                     <option value="">请选择</option>
                     {models.map((model, index) => (
-                      <option key={index} value={index}>{model.name || model.model}</option>
+                      <option key={index} value={index}>
+                        {model.name || model.model}
+                      </option>
                     ))}
                   </select>
                 </label>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  提炼所选会话生成原子记忆、场景、长期画像和可复用 Skill；后续经验问答先本地召回，再让模型结合证据回答。原始会话只读，不后台扫描或自动调用模型。
+                  提炼所选会话生成原子记忆、场景、长期画像和可复用
+                  Skill；后续经验问答先本地召回，再让模型结合证据回答。原始会话只读，不后台扫描或自动调用模型。
                 </p>
               </>
             )}
