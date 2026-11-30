@@ -40,6 +40,12 @@ pub struct ModelSettings {
     /// 打标使用的模型索引（指向 `models` 下标；无则为空）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagging_model_index: Option<usize>,
+    /// 本地自进化是否启用（默认关闭；独立于语义打标授权）。
+    #[serde(default)]
+    pub evolution_enabled: bool,
+    /// 提炼与经验问答使用的模型索引。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evolution_model_index: Option<usize>,
 }
 
 /// 配置文件路径：`<data_local_dir>/AgentSessionManager/models.json`。
@@ -242,6 +248,8 @@ mod tests {
             }],
             tagging_enabled: false,
             tagging_model_index: Some(0),
+            evolution_enabled: false,
+            evolution_model_index: None,
         };
         let json = serde_json::to_string(&settings).unwrap();
         let back: ModelSettings = serde_json::from_str(&json).unwrap();
@@ -263,6 +271,8 @@ mod tests {
             }],
             tagging_enabled: true,
             tagging_model_index: Some(0),
+            evolution_enabled: false,
+            evolution_model_index: None,
         };
         // 直接写文件验证序列化（config_path 依赖真实数据目录，测试用临时路径覆盖）。
         let bytes = serde_json::to_vec_pretty(&settings).unwrap();

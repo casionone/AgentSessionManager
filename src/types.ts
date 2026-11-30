@@ -368,6 +368,8 @@ export interface ModelSettings {
   models?: ModelConfig[];
   taggingEnabled?: boolean;
   taggingModelIndex?: number;
+  evolutionEnabled?: boolean;
+  evolutionModelIndex?: number;
 }
 
 /**
@@ -377,4 +379,87 @@ export interface TagOutcome {
   sessionId: string;
   tags?: SessionTags;
   error?: string;
+}
+
+export interface EvolutionProgress {
+  phase: "extracting" | "consolidating" | string;
+  current: number;
+  total: number;
+  title: string;
+  message: string;
+}
+
+export interface EvolutionStats {
+  sessions: number;
+  atoms: number;
+  scenes: number;
+  skills: number;
+  questions: number;
+  persona: string;
+  updatedAt?: number;
+}
+
+export interface MemoryAsset {
+  id: string;
+  kind: string;
+  title: string;
+  content: string;
+  project: string;
+  sourceLabel: string;
+  providerId: string;
+  sourcePath: string;
+  sessionId: string;
+  updatedAt: number;
+  version: number;
+  status: string;
+  priority: number;
+  evidence: number;
+  hits: number;
+  lastUsedAt: number;
+}
+
+export interface EvolutionOverview {
+  enabled: boolean;
+  modelConfigured: boolean;
+  stats: EvolutionStats;
+  assets: MemoryAsset[];
+}
+
+export interface EvolutionOutcome {
+  sessionId: string;
+  changed: number;
+  error?: string;
+}
+
+export interface RecallItem {
+  key: string;
+  kind: string;
+  title: string;
+  content: string;
+  score: number;
+  sourceLabel: string;
+  hits: number;
+}
+
+export interface ExportPreview {
+  content: string;
+  assets: number;
+  bytes: number;
+}
+
+export type MemoryExportTarget = "snapshot" | "agents" | "claude" | "skill";
+
+export interface ExportOutcome {
+  path: string;
+  bytes: number;
+  assets: number;
+  target: string;
+  written: boolean;
+}
+
+export interface AskOutcome {
+  answer: string;
+  context: string;
+  recalled: RecallItem[];
+  captured: boolean;
 }

@@ -609,6 +609,92 @@ fn require_tagging_model() -> Result<session_manager::llm::ModelConfig, String> 
     Ok(config)
 }
 
+fn require_evolution_model() -> Result<session_manager::llm::ModelConfig, String> {
+    let settings = session_manager::llm::load_settings()?;
+    if !settings.evolution_enabled {
+        return Err("本地自进化未启用：请先在模型配置中显式开启".into());
+    }
+    let index = settings
+        .evolution_model_index
+        .ok_or_else(|| "未选择自进化使用的模型".to_string())?;
+    settings
+        .models
+        .get(index)
+        .cloned()
+        .ok_or_else(|| "自进化模型配置不存在".into())
+}
+
+#[tauri::command]
+async fn get_evolution_overview() -> Result<session_manager::evolution::EvolutionOverview, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::overview)
+        .await
+        .map_err(|error| format!("读取本地记忆失败：{error}"))?
+}
+
+#[tauri::command]
+async fn evolve_sessions(
+    metas: Vec<session_manager::SessionMeta>,
+    #[allow(non_snake_case)] onProgress: tauri::ipc::Channel<
+        session_manager::evolution::EvolutionProgress,
+    >,
+) -> Result<Vec<session_manager::evolution::TagOutcomeLike>, String> {
+    let config = require_evolution_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::evolution::evolve_sessions(&metas, &config, |status| {
+            let _ = onProgress.send(status);
+        })
+    })
+    .await
+    .map_err(|error| format!("会话提炼失败：{error}"))?
+}
+
+#[tauri::command]
+async fn ask_evolved_memory(
+    question: String,
+    capture: bool,
+) -> Result<session_manager::evolution::AskOutcome, String> {
+    let config = require_evolution_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::evolution::ask(&question, &config, capture)
+    })
+    .await
+    .map_err(|error| format!("经验问答失败：{error}"))?
+}
+
+#[tauri::command]
+async fn delete_evolution_asset(key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::delete_asset(&key))
+        .await
+        .map_err(|error| format!("删除本地记忆失败：{error}"))?
+}
+
+#[tauri::command]
+async fn preview_memory_export() -> Result<session_manager::evolution::ExportPreview, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::export_preview)
+        .await
+        .map_err(|error| format!("生成记忆预览失败：{error}"))?
+}
+
+#[tauri::command]
+async fn export_evolved_memory(
+    target: String,
+    project_dir: Option<String>,
+) -> Result<session_manager::evolution::ExportOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = session_manager::evolution::ExportTarget::parse(&target)?;
+        session_manager::evolution::export_memory(target, project_dir.as_deref())
+    })
+    .await
+    .map_err(|error| format!("导出本地记忆失败：{error}"))?
+}
+
+#[tauri::command]
+async fn list_prune_candidates() -> Result<Vec<session_manager::evolution::MemoryAsset>, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::prune_candidates)
+        .await
+        .map_err(|error| format!("读取待淘汰记忆失败：{error}"))?
+}
+
 #[tauri::command]
 fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
     let theme = match theme.as_str() {
@@ -710,6 +796,13 @@ pub fn run() {
             ping_model,
             tag_session_with_model,
             tag_sessions_with_model,
+            get_evolution_overview,
+            evolve_sessions,
+            ask_evolved_memory,
+            delete_evolution_asset,
+            preview_memory_export,
+            export_evolved_memory,
+            list_prune_candidates,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Bot,
+  BrainCircuit,
   Github,
   Minus,
   Moon,
@@ -44,6 +45,7 @@ interface AppTitleBarProps {
   onSetTheme: (theme: "light" | "dark" | "system") => void;
   onOpenUrl: (url: string) => void;
   onOpenModelSettings: () => void;
+  onOpenEvolution: () => void;
 }
 
 export function AppTitleBar({
@@ -52,6 +54,7 @@ export function AppTitleBar({
   onSetTheme,
   onOpenUrl,
   onOpenModelSettings,
+  onOpenEvolution,
 }: AppTitleBarProps) {
   const { t } = useTranslation();
   const showWinControls = isWindows();
@@ -177,6 +180,22 @@ export function AppTitleBar({
                     defaultValue: "切换到暗色主题",
                   })}
             </TooltipContent>
+          </Tooltip>
+        </div>
+
+        <div className="asm-topbar-capsule">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="asm-topbar-btn is-icon"
+                aria-label="本地记忆中心"
+                onClick={onOpenEvolution}
+              >
+                <BrainCircuit className="size-3.5" aria-hidden="true" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>本地记忆中心 · 提炼与经验问答</TooltipContent>
           </Tooltip>
         </div>
 

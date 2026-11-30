@@ -5,7 +5,15 @@ import type {
   ContentSearchResult,
   CustomSource,
   CustomSourceConfig,
+  AskOutcome,
+  EvolutionOutcome,
+  EvolutionOverview,
+  EvolutionProgress,
+  ExportOutcome,
+  ExportPreview,
   ImageRef,
+  MemoryAsset,
+  MemoryExportTarget,
   ModelConfig,
   ModelSettings,
   ProbeReport,
@@ -412,6 +420,60 @@ export const sessionsApi = {
   /** 批量会话语义打标（M3）。 */
   async tagSessions(metas: SessionMeta[]): Promise<TagOutcome[]> {
     return await invoke<TagOutcome[]>("tag_sessions_with_model", { metas });
+  },
+
+  /** 读取本地记忆、场景、Skill 和长期画像。 */
+  async getEvolutionOverview(): Promise<EvolutionOverview> {
+    return await invoke<EvolutionOverview>("get_evolution_overview");
+  },
+
+  /** 用户显式发起所选会话的增量提炼，原始 Agent 文件保持只读。 */
+  async evolveSessions(
+    metas: SessionMeta[],
+    onProgress: (progress: EvolutionProgress) => void,
+  ): Promise<EvolutionOutcome[]> {
+    const channel = new Channel<EvolutionProgress>();
+    channel.onmessage = onProgress;
+    return await invoke<EvolutionOutcome[]>("evolve_sessions", {
+      metas,
+      onProgress: channel,
+    });
+  },
+
+  /** 先本地检索，再把问题、召回经验和回答写入模型请求。 */
+  async askEvolvedMemory(
+    question: string,
+    capture: boolean,
+  ): Promise<AskOutcome> {
+    return await invoke<AskOutcome>("ask_evolved_memory", {
+      question,
+      capture,
+    });
+  },
+
+  async deleteEvolutionAsset(key: string): Promise<void> {
+    await invoke("delete_evolution_asset", { key });
+  },
+
+  /** 预览将要写给 Agent 的记忆文件正文，不做任何写入。 */
+  async previewMemoryExport(): Promise<ExportPreview> {
+    return await invoke<ExportPreview>("preview_memory_export");
+  },
+
+  /** 把本地记忆写入 Agent 可读取的位置（快照 / AGENTS.md / CLAUDE.md / 技能目录）。 */
+  async exportEvolvedMemory(
+    target: MemoryExportTarget,
+    projectDir?: string,
+  ): Promise<ExportOutcome> {
+    return await invoke<ExportOutcome>("export_evolved_memory", {
+      target,
+      projectDir: projectDir?.trim() || null,
+    });
+  },
+
+  /** 长期未被召回的低价值记忆，供用户确认后清理。 */
+  async listPruneCandidates(): Promise<MemoryAsset[]> {
+    return await invoke<MemoryAsset[]>("list_prune_candidates");
   },
 
   /** 探测本机路径能否作为第三方 Agent 的只读会话源。 */

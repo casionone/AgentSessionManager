@@ -3,6 +3,7 @@ pub mod cache;
 pub mod content;
 mod deletion;
 pub mod descriptor;
+pub mod evolution;
 pub mod export;
 pub mod llm;
 pub mod model;

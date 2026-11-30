@@ -73,7 +73,7 @@ export function ModelSettingsDialog({
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingIndex, setTestingIndex] = useState<number | null>(null);
-  const [authorizeOpen, setAuthorizeOpen] = useState(false);
+  const [authorizeTarget, setAuthorizeTarget] = useState<"tagging" | "evolution" | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: ["modelSettings"],
@@ -93,7 +93,7 @@ export function ModelSettingsDialog({
     if (!open) {
       setLoaded(false);
       setTestingIndex(null);
-      setAuthorizeOpen(false);
+      setAuthorizeTarget(null);
     }
   }, [open]);
 
@@ -141,6 +141,13 @@ export function ModelSettingsDialog({
                 prev.taggingModelIndex > index
               ? prev.taggingModelIndex - 1
               : prev.taggingModelIndex,
+        evolutionModelIndex:
+          prev.evolutionModelIndex === index
+            ? undefined
+            : prev.evolutionModelIndex !== undefined &&
+                prev.evolutionModelIndex > index
+              ? prev.evolutionModelIndex - 1
+              : prev.evolutionModelIndex,
       };
     });
   }, []);
@@ -168,20 +175,29 @@ export function ModelSettingsDialog({
     [models, t],
   );
 
-  const requestEnableTagging = useCallback((checked: boolean) => {
-    if (checked) {
-      // 默认关闭 + 显式授权：勾选时先弹确认，说明内容会发送给模型。
-      setAuthorizeOpen(true);
-    } else {
-      setSettings((prev) => ({ ...prev, taggingEnabled: false }));
-    }
-  }, []);
+  const requestEnableFeature = useCallback(
+    (feature: "tagging" | "evolution", checked: boolean) => {
+      if (checked) {
+        // 两项能力独立授权，且必须保存配置后才生效。
+        setAuthorizeTarget(feature);
+      } else {
+        setSettings((prev) => ({
+          ...prev,
+          ...(feature === "tagging"
+            ? { taggingEnabled: false }
+            : { evolutionEnabled: false }),
+        }));
+      }
+    },
+    [],
+  );
 
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
       await sessionsApi.saveModelSettings(settings);
       await queryClient.invalidateQueries({ queryKey: ["modelSettings"] });
+      await queryClient.invalidateQueries({ queryKey: ["evolutionOverview"] });
       toast.success(
         t("sessionManager.modelSettingsSaved", {
           defaultValue: "模型配置已保存",
@@ -212,7 +228,7 @@ export function ModelSettingsDialog({
           <DialogDescription>
             {t("sessionManager.modelSettingsDesc", {
               defaultValue:
-                "配置用于会话语义打标的模型。支持所有 OpenAI 兼容端点。",
+                "配置用于语义打标和本地自进化的 OpenAI 兼容模型。两项能力分别授权，均默认关闭。",
             })}
           </DialogDescription>
         </DialogHeader>
@@ -224,7 +240,7 @@ export function ModelSettingsDialog({
               <span>
                 {t("sessionManager.modelPrivacyNote", {
                   defaultValue:
-                    "语义打标默认关闭。开启后，会话正文会发送给你配置的模型端点。建议优先使用内网或本地模型（如 Ollama），避免敏感内容出网。",
+                    "语义打标与自进化默认关闭。启用后，只有主动打标、提炼或问答时才调用模型；远程端点会收到所选会话正文或问题与召回经验。记忆资产只保存在本机，建议使用本地 Ollama 或可信内网模型。",
                 })}
               </span>
             </div>
@@ -363,7 +379,7 @@ export function ModelSettingsDialog({
               <Checkbox
                 checked={Boolean(settings.taggingEnabled)}
                 onCheckedChange={(checked) =>
-                  requestEnableTagging(checked === true)
+                  requestEnableFeature("tagging", checked === true)
                 }
               />
               <span>
@@ -407,21 +423,60 @@ export function ModelSettingsDialog({
             )}
           </div>
 
-          {authorizeOpen && (
+          <div className="space-y-3 rounded-lg border p-3">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={Boolean(settings.evolutionEnabled)}
+                onCheckedChange={(checked) =>
+                  requestEnableFeature("evolution", checked === true)
+                }
+              />
+              <span>启用本地自进化（主动提炼或问答时发送所选内容给模型）</span>
+            </label>
+            {settings.evolutionEnabled && (
+              <>
+                <label className="block space-y-1 text-xs">
+                  <span>提炼与经验问答使用模型</span>
+                  <select
+                    className="w-full rounded border bg-background px-2 py-1.5 text-sm"
+                    value={settings.evolutionModelIndex ?? ""}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        evolutionModelIndex:
+                          e.target.value === "" ? undefined : Number(e.target.value),
+                      }))
+                    }
+                  >
+                    <option value="">请选择</option>
+                    {models.map((model, index) => (
+                      <option key={index} value={index}>{model.name || model.model}</option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  提炼所选会话生成原子记忆、场景、长期画像和可复用 Skill；后续经验问答先本地召回，再让模型结合证据回答。原始会话只读，不后台扫描或自动调用模型。
+                </p>
+              </>
+            )}
+          </div>
+
+          {authorizeTarget && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
                 <div className="space-y-2">
                   <p className="font-medium">
-                    {t("sessionManager.modelAuthorizeTitle", {
-                      defaultValue: "确认开启语义打标？",
-                    })}
+                    {authorizeTarget === "tagging"
+                      ? t("sessionManager.modelAuthorizeTitle", {
+                          defaultValue: "确认开启语义打标？",
+                        })
+                      : "确认开启本地自进化？"}
                   </p>
                   <p className="text-muted-foreground">
-                    {t("sessionManager.modelAuthorizeBody", {
-                      defaultValue:
-                        "开启后，你选择的会话正文会被发送到上述模型端点进行分类。这是本项目首次将会话内容发送到本机之外，请确认端点可信（内网/本地模型更安全）。",
-                    })}
+                    {authorizeTarget === "tagging"
+                      ? "开启后，你主动打标的会话正文会发送到所选模型端点进行分类。请确认端点可信。"
+                      : "开启后，你主动提炼的会话正文，以及问答中的问题和召回经验，会发送到所选模型端点。常见凭据会先正则脱敏，但不能替代人工审查；建议优先使用本地 Ollama。"}
                   </p>
                   <div className="flex gap-2">
                     <Button
@@ -430,9 +485,11 @@ export function ModelSettingsDialog({
                       onClick={() => {
                         setSettings((prev) => ({
                           ...prev,
-                          taggingEnabled: true,
+                          ...(authorizeTarget === "tagging"
+                            ? { taggingEnabled: true }
+                            : { evolutionEnabled: true }),
                         }));
-                        setAuthorizeOpen(false);
+                        setAuthorizeTarget(null);
                       }}
                     >
                       {t("sessionManager.modelAuthorizeConfirm", {
@@ -443,7 +500,7 @@ export function ModelSettingsDialog({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => setAuthorizeOpen(false)}
+                      onClick={() => setAuthorizeTarget(null)}
                     >
                       {t("sessionManager.modelAuthorizeCancel", {
                         defaultValue: "取消",

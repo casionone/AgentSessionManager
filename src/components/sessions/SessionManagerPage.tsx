@@ -36,6 +36,7 @@ import { AppLaunchSplash, useAppLaunchSplash } from "./AppLaunchSplash";
 import { AppTitleBar } from "./AppTitleBar";
 import { CustomSourceDialog } from "./CustomSourceDialog";
 import { ModelSettingsDialog } from "./ModelSettingsDialog";
+import { EvolutionDialog } from "./EvolutionDialog";
 import { SessionListSidebar } from "./SessionListSidebar";
 import { buildExportAllEntries } from "./exportAllSessions";
 import { useReaderT } from "./reader/i18n";
@@ -217,6 +218,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   const [selectionMode, setSelectionMode] = useState(false);
   const [customSourcesOpen, setCustomSourcesOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
+  const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [isExportingAll, setIsExportingAll] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
     useState<AvailableUpdate | null>(null);
@@ -1349,6 +1351,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
             onSetTheme={setTheme}
             onOpenUrl={handleOpenUrl}
             onOpenModelSettings={() => setModelSettingsOpen(true)}
+            onOpenEvolution={() => setEvolutionOpen(true)}
           />
 
           <div className="asm-dashboard">
@@ -1532,6 +1535,17 @@ export function SessionManagerPage({ appId }: { appId: string }) {
           open={customSourcesOpen}
           onOpenChange={setCustomSourcesOpen}
           onChanged={() => void handleRescan()}
+        />
+
+        <EvolutionDialog
+          open={evolutionOpen}
+          onOpenChange={setEvolutionOpen}
+          sessions={sessions}
+          preferredSessions={selectedSessions}
+          onConfigure={() => {
+            setEvolutionOpen(false);
+            setModelSettingsOpen(true);
+          }}
         />
 
         <ModelSettingsDialog
