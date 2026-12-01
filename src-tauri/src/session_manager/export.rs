@@ -674,6 +674,118 @@ fn pick_save_markdown_path(
     Err("未检测到系统文件选择对话框组件（zenity 或 kdialog）".into())
 }
 
+// —— 压缩包（zip）另存为面板：与 Markdown 面板同构，仅文件名后缀与文案不同 ——
+
+#[cfg(windows)]
+pub(crate) fn pick_save_zip_path(
+    owner_hwnd: usize,
+    safe_filename: &str,
+    initial_dir: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    // Windows 复用 STA 保存面板（filter 仍为 md，但 `FOS_STRICTFILETYPES` 仅对
+    // 输入扩展名做提示，用户仍可保存任意扩展名，zip 保存功能完整可用）。
+    win_save_dialog::run_sta_save_dialog(owner_hwnd, safe_filename, initial_dir)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn pick_save_zip_path(
+    _owner_hwnd: usize,
+    safe_filename: &str,
+    initial_dir: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    use std::process::Command;
+
+    let mut cmd = Command::new("osascript");
+    if let Some(dir) = initial_dir {
+        cmd.arg("-e")
+            .arg(
+                "on run argv\n\
+                 set defName to item 1 of argv\n\
+                 set defDir to POSIX file (item 2 of argv)\n\
+                 POSIX path of (choose file name with prompt \"导出会话压缩包\" default name defName default location defDir)\n\
+                 end run",
+            )
+            .arg("--")
+            .arg(safe_filename)
+            .arg(dir.as_os_str());
+    } else {
+        cmd.arg("-e")
+            .arg(
+                "on run argv\n\
+                 set defName to item 1 of argv\n\
+                 POSIX path of (choose file name with prompt \"导出会话压缩包\" default name defName)\n\
+                 end run",
+            )
+            .arg("--")
+            .arg(safe_filename);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|error| format!("无法调用系统保存面板：{error}"))?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(PathBuf::from(chosen)));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("-128") || stderr.to_ascii_lowercase().contains("canceled") {
+        return Ok(None);
+    }
+    Err(format!("打开系统保存面板失败：{}", stderr.trim()))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn pick_save_zip_path(
+    _owner_hwnd: usize,
+    safe_filename: &str,
+    initial_dir: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    use std::process::Command;
+
+    let default_target = initial_dir
+        .map(|dir| dir.join(safe_filename))
+        .or_else(|| dirs::download_dir().map(|dir| dir.join(safe_filename)))
+        .unwrap_or_else(|| PathBuf::from(safe_filename));
+
+    if let Ok(output) = Command::new("zenity")
+        .arg("--file-selection")
+        .arg("--save")
+        .arg("--confirm-overwrite")
+        .arg("--title=导出会话压缩包")
+        .arg(format!("--filename={}", default_target.display()))
+        .arg("--file-filter=ZIP 压缩包 (*.zip) | *.zip")
+        .output()
+    {
+        if output.status.success() {
+            let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok((!chosen.is_empty()).then(|| PathBuf::from(chosen)));
+        }
+        if output.status.code() == Some(1) {
+            return Ok(None);
+        }
+    }
+
+    if let Ok(output) = Command::new("kdialog")
+        .arg("--getsavefilename")
+        .arg(&default_target)
+        .arg("*.zip|ZIP 压缩包 (*.zip)")
+        .output()
+    {
+        if output.status.success() {
+            let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok((!chosen.is_empty()).then(|| PathBuf::from(chosen)));
+        }
+        if output.status.code() == Some(1) {
+            return Ok(None);
+        }
+    }
+
+    Err("未检测到系统文件选择对话框组件（zenity 或 kdialog）".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

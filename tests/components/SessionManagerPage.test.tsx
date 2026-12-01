@@ -34,6 +34,7 @@ const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
 const toastWarningMock = vi.fn();
 const toastInfoMock = vi.fn();
+const toastLoadingMock = vi.fn((..._args: unknown[]) => "batch-tag-toast");
 const GROUP_EXPANSION_STORAGE_KEY = "agent-session-manager.groupExpansionState";
 
 vi.mock("sonner", () => ({
@@ -42,6 +43,7 @@ vi.mock("sonner", () => ({
     error: (...args: unknown[]) => toastErrorMock(...args),
     warning: (...args: unknown[]) => toastWarningMock(...args),
     info: (...args: unknown[]) => toastInfoMock(...args),
+    loading: (...args: unknown[]) => toastLoadingMock(...args),
   },
 }));
 
@@ -1084,6 +1086,179 @@ describe("SessionManagerPage", () => {
     for (const title of ["Alpha Session", "Beta Session", "Gamma Session"]) {
       expect(within(details).getByText(title)).toBeInTheDocument();
     }
+  });
+
+  it("batch tagging calls the model per session and updates progress", async () => {
+    const sessions: SessionMeta[] = Array.from({ length: 3 }, (_, i) => ({
+      providerId: "codex",
+      sessionId: `tag-${i}`,
+      title: `Tag Session ${i}`,
+      sourcePath: `/mock/tag/session-${i}.jsonl`,
+      lastActiveAt: 1000 - i,
+    }));
+    setSessionFixtures(sessions, {});
+    const tagSpy = vi
+      .spyOn(sessionsApi, "tagSession")
+      .mockImplementation(async (meta) => ({
+        sessionId: meta.sessionId,
+        tags: {
+          structured: { agent: "codex" },
+          semantic: {
+            domains: ["前端"],
+            taskTypes: ["功能开发"],
+            oneLine: "测试",
+          },
+        },
+      }));
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Tag Session 0" }),
+      ).toBeInTheDocument(),
+    );
+
+    await switchToGroupedView();
+    fireEvent.click(screen.getByRole("button", { name: "多选删除" }));
+    fireEvent.click(screen.getByRole("button", { name: /全选筛选结果/i }));
+    // 精确匹配多选状态栏按钮：侧栏顶部新增的「一键批量打标当前会话」也会命中宽泛正则
+    fireEvent.click(screen.getByRole("button", { name: "批量打标" }));
+
+    await waitFor(() => expect(tagSpy).toHaveBeenCalledTimes(3));
+    // 逐条调用，每条完成后刷新一次进度（1/3、2/3、3/3）
+    const progressCalls = toastLoadingMock.mock.calls.filter(
+      (args: unknown[]) =>
+        typeof args[0] === "string" && args[0].includes("正在打标"),
+    );
+    expect(progressCalls.length).toBeGreaterThanOrEqual(3);
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+    expect(tagSpy).toHaveBeenCalledTimes(3);
+
+    tagSpy.mockRestore();
+  });
+
+  /**
+   * 修复回归：批量打标原本只藏在多选状态栏里，用户反馈「为什么没有历史任务的一键批量打标」。
+   * 侧栏顶部现在有与「导出全部会话」对称的一键入口，无需进入多选模式即可对当前筛选结果打标，
+   * 且经过确认弹窗提示成本，取消不会触发任何模型调用。
+   */
+  it("one-click batch tag asks for confirmation and tags filtered sessions", async () => {
+    const sessions: SessionMeta[] = Array.from({ length: 3 }, (_, i) => ({
+      providerId: "codex",
+      sessionId: `tag-all-${i}`,
+      title: `Tag All Session ${i}`,
+      sourcePath: `/mock/tag-all/session-${i}.jsonl`,
+      lastActiveAt: 1000 - i,
+    }));
+    setSessionFixtures(sessions, {});
+    const tagSpy = vi
+      .spyOn(sessionsApi, "tagSession")
+      .mockImplementation(async (meta) => ({
+        sessionId: meta.sessionId,
+        tags: {
+          structured: { agent: "codex" },
+          semantic: {
+            domains: ["前端"],
+            taskTypes: ["功能开发"],
+            oneLine: "测试",
+          },
+        },
+      }));
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Tag All Session 0" }),
+      ).toBeInTheDocument(),
+    );
+
+    // 一键入口在侧栏顶部，无需先点「多选删除」
+    fireEvent.click(screen.getByTestId("batch-tag-all"));
+    const dialog = screen.getByTestId("confirm-dialog");
+    expect(within(dialog).getByText(/一键批量打标/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/3 条会话/)).toBeInTheDocument();
+
+    // 取消不产生模型调用
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(tagSpy).not.toHaveBeenCalled();
+
+    // 重新打开并确认
+    fireEvent.click(screen.getByTestId("batch-tag-all"));
+    fireEvent.click(
+      within(screen.getByTestId("confirm-dialog")).getByRole("button", {
+        name: "开始打标",
+      }),
+    );
+
+    await waitFor(() => expect(tagSpy).toHaveBeenCalledTimes(3));
+    expect(tagSpy.mock.calls.map((call) => call[0].sessionId)).toEqual([
+      "tag-all-0",
+      "tag-all-1",
+      "tag-all-2",
+    ]);
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+
+    tagSpy.mockRestore();
+  });
+
+  it("one-click batch tag only targets sessions matching the active provider filter", async () => {
+    const sessions: SessionMeta[] = [
+      {
+        providerId: "codex",
+        sessionId: "all-codex-1",
+        title: "Codex One",
+        sourcePath: "/mock/all/codex-1.jsonl",
+        lastActiveAt: 20,
+      },
+      {
+        providerId: "codex",
+        sessionId: "all-codex-2",
+        title: "Codex Two",
+        sourcePath: "/mock/all/codex-2.jsonl",
+        lastActiveAt: 10,
+      },
+      {
+        providerId: "claude",
+        sessionId: "all-claude-1",
+        title: "Claude One",
+        sourcePath: "/mock/all/claude-1.jsonl",
+        lastActiveAt: 30,
+      },
+    ];
+    setSessionFixtures(sessions, {});
+    const tagSpy = vi
+      .spyOn(sessionsApi, "tagSession")
+      .mockImplementation(async (meta) => ({
+        sessionId: meta.sessionId,
+        tags: {
+          structured: { agent: "codex" },
+          semantic: { domains: [], taskTypes: [], oneLine: "测试" },
+        },
+      }));
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Codex One" }),
+      ).toBeInTheDocument(),
+    );
+    await switchProviderFilter(/Claude Code/i);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { name: "Codex One" }),
+      ).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByTestId("batch-tag-all"));
+    const dialog = screen.getByTestId("confirm-dialog");
+    expect(within(dialog).getByText(/1 条会话/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "开始打标" }));
+
+    await waitFor(() => expect(tagSpy).toHaveBeenCalledTimes(1));
+    expect(tagSpy.mock.calls[0][0].sessionId).toBe("all-claude-1");
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+
+    tagSpy.mockRestore();
   });
 
   /**

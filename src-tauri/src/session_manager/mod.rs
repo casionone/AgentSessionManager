@@ -1,10 +1,17 @@
+pub mod archive;
 pub mod cache;
 pub mod content;
 mod deletion;
+pub mod descriptor;
+pub mod evolution;
 pub mod export;
+pub mod llm;
 pub mod model;
+pub mod probe;
 pub mod providers;
 pub mod search_index;
+pub mod tagging;
+pub mod tagging_pipeline;
 pub mod wire;
 
 pub use model::SessionMessage;
@@ -14,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::{
-    claude, codebuddy, codex, copilot, deepseek, gemini, grokbuild, kimi, openclaw, opencode, pi,
-    workbuddy, zcode,
+    astrbot, claude, codebuddy, codex, copilot, deepseek, gemini, grokbuild, halo, kimi, openclaw,
+    opencode, pi, weworker, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +126,9 @@ fn scan_report() -> SessionScanReport {
             ("copilot", copilot::scan_sessions),
             ("opencode", opencode::scan_sessions),
             ("grokbuild", grokbuild::scan_sessions),
+            ("halo", halo::scan_sessions),
+            ("weworker", weworker::scan_sessions),
+            ("astrbot", astrbot::scan_sessions),
             ("pi", pi::scan_sessions),
             ("zcode", zcode::scan_sessions),
             ("deepseek", deepseek::scan_sessions),
@@ -144,6 +154,12 @@ fn scan_report() -> SessionScanReport {
     for (items, issues) in results {
         sessions.extend(items);
         warnings.extend(issues);
+    }
+
+    // 动态自定义源：由「探索」功能生成 descriptor，运行时扫描，无需重新编译。
+    for source in providers::custom::enabled_sources() {
+        let items = providers::custom::scan_sessions_for(&source);
+        sessions.extend(items);
     }
 
     let (pending, journal_warnings) = deletion::pending_sessions_report()
@@ -322,6 +338,7 @@ fn dispatch_messages(provider_id: &str, path: &Path) -> Result<Vec<SessionMessag
         "copilot" => copilot::load_messages(path),
         "opencode" => opencode::load_messages(path),
         "grokbuild" => grokbuild::load_messages(path),
+        "halo" => halo::load_messages(path),
         "pi" => pi::load_messages(path),
         "deepseek" => deepseek::load_messages(path),
         "workbuddy" => workbuddy::load_messages(path),
@@ -370,6 +387,8 @@ enum SqliteSourceKind {
     OpenCode,
     ZCode,
     WorkBuddy,
+    WeWorker,
+    AstrBot,
 }
 
 fn sqlite_source_kind(source_path: &str) -> Option<SqliteSourceKind> {
@@ -377,6 +396,10 @@ fn sqlite_source_kind(source_path: &str) -> Option<SqliteSourceKind> {
         Some(SqliteSourceKind::ZCode)
     } else if source_path.starts_with("sqlite-workbuddy:") {
         Some(SqliteSourceKind::WorkBuddy)
+    } else if source_path.starts_with("sqlite-weworker:") {
+        Some(SqliteSourceKind::WeWorker)
+    } else if source_path.starts_with("sqlite-astrbot:") {
+        Some(SqliteSourceKind::AstrBot)
     } else if source_path.starts_with("sqlite:") {
         Some(SqliteSourceKind::OpenCode)
     } else {
@@ -390,6 +413,8 @@ fn sqlite_source_owner(provider_id: &str) -> Option<SqliteSourceKind> {
         "opencode" => Some(SqliteSourceKind::OpenCode),
         "zcode" => Some(SqliteSourceKind::ZCode),
         "workbuddy" => Some(SqliteSourceKind::WorkBuddy),
+        "weworker" => Some(SqliteSourceKind::WeWorker),
+        "astrbot" => Some(SqliteSourceKind::AstrBot),
         _ => None,
     }
 }
@@ -416,11 +441,17 @@ pub(crate) fn index_sources(
     provider_id: &str,
     source_path: &str,
 ) -> Option<cache::TranscriptSources> {
+    if source_path.starts_with("custom:") {
+        let (_, path) = providers::custom::validate_source(provider_id, source_path).ok()?;
+        return Some(vec![(path, None)]);
+    }
     if let Some(kind) = checked_sqlite_source(provider_id, source_path).ok()? {
         return match kind {
             SqliteSourceKind::OpenCode => opencode::sqlite_transcript_sources(source_path),
             SqliteSourceKind::ZCode => zcode::transcript_sources(source_path),
             SqliteSourceKind::WorkBuddy => workbuddy::sqlite_transcript_sources(source_path),
+            SqliteSourceKind::WeWorker => weworker::transcript_sources(source_path),
+            SqliteSourceKind::AstrBot => astrbot::transcript_sources(source_path),
         };
     }
     let path = validated_file_source(provider_id, source_path).ok()?;
@@ -436,6 +467,14 @@ pub fn load_transcript(
     provider_id: &str,
     source_path: &str,
 ) -> Result<Arc<cache::Transcript>, String> {
+    // 自定义源使用 `custom:<id>:<path>` 引用，按 descriptor 解析。
+    if source_path.starts_with("custom:") {
+        let (_, path) = providers::custom::validate_source(provider_id, source_path)?;
+        let sources = vec![(path, None)];
+        return cached_transcript(provider_id, source_path, sources, || {
+            providers::custom::load_messages(provider_id, source_path)
+        });
+    }
     if let Some(kind) = checked_sqlite_source(provider_id, source_path)? {
         return match kind {
             SqliteSourceKind::OpenCode => match opencode::sqlite_transcript_sources(source_path) {
@@ -465,6 +504,22 @@ pub fn load_transcript(
                     ))),
                 }
             }
+            SqliteSourceKind::WeWorker => match weworker::transcript_sources(source_path) {
+                Some(sources) => cached_transcript(provider_id, source_path, sources, || {
+                    weworker::load_messages(source_path)
+                }),
+                None => Ok(Arc::new(cache::Transcript::new(weworker::load_messages(
+                    source_path,
+                )?))),
+            },
+            SqliteSourceKind::AstrBot => match astrbot::transcript_sources(source_path) {
+                Some(sources) => cached_transcript(provider_id, source_path, sources, || {
+                    astrbot::load_messages(source_path)
+                }),
+                None => Ok(Arc::new(cache::Transcript::new(astrbot::load_messages(
+                    source_path,
+                )?))),
+            },
         };
     }
 
@@ -522,6 +577,12 @@ pub(crate) fn load_transcript_for_index(
         Ok(Arc::new(cache::Transcript::new(load()?)))
     };
 
+    if source_path.starts_with("custom:") {
+        let (_, path) = providers::custom::validate_source(provider_id, source_path)?;
+        return peek_or_direct(Some(vec![(path, None)]), &|| {
+            providers::custom::load_messages(provider_id, source_path)
+        });
+    }
     if let Some(kind) = checked_sqlite_source(provider_id, source_path)? {
         return match kind {
             SqliteSourceKind::OpenCode => {
@@ -537,6 +598,16 @@ pub(crate) fn load_transcript_for_index(
             SqliteSourceKind::WorkBuddy => {
                 peek_or_direct(workbuddy::sqlite_transcript_sources(source_path), &|| {
                     workbuddy::load_messages_sqlite(source_path)
+                })
+            }
+            SqliteSourceKind::WeWorker => {
+                peek_or_direct(weworker::transcript_sources(source_path), &|| {
+                    weworker::load_messages(source_path)
+                })
+            }
+            SqliteSourceKind::AstrBot => {
+                peek_or_direct(astrbot::transcript_sources(source_path), &|| {
+                    astrbot::load_messages(source_path)
                 })
             }
         };
@@ -620,6 +691,32 @@ fn plan_entry_skips_preflight(item: &SessionMeta) -> Result<bool, String> {
 }
 
 fn preflight_deletion(plan: &[SessionMeta]) -> Result<(), String> {
+    // Halo 的会话文件位于用户 space 目录内，WeWorker / AstrBot 的会话位于共享数据库。
+    // 这些 provider 是只读接入，删除必须显式拒绝，避免误删项目目录或数据库。
+    if let Some(item) = plan
+        .iter()
+        .find(|item| matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot"))
+    {
+        return Err(format!(
+            "{} 会话目前仅支持浏览与检索，暂不支持在此删除，请在原工具中清理",
+            item.provider_id
+        ));
+    }
+    // 自定义源默认只读；只有 descriptor 显式标记为 writable 才进入路径校验。
+    for item in plan.iter().filter(|item| {
+        providers::custom::find_source(&item.provider_id).is_some()
+            && !matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot")
+    }) {
+        let source = providers::custom::find_source(&item.provider_id)
+            .ok_or_else(|| "自定义来源已停用，请重新扫描".to_string())?;
+        let source_path = item.source_path.as_deref().ok_or("缺少会话路径")?;
+        providers::custom::preflight_delete(
+            &source,
+            &item.session_id,
+            source_path,
+            item.cleanup_pending,
+        )?;
+    }
     if plan.iter().any(|item| item.provider_id == "codex") {
         validate_codex_sqlite_home_preflight()?;
     }
@@ -903,6 +1000,8 @@ fn delete_session_record(
     } else if provider_id == "workbuddy" && source_path.starts_with("sqlite-workbuddy:") {
         provider_roots("workbuddy")?;
         workbuddy::delete_session_sqlite(session_id, source_path)?
+    } else if let Some(source) = providers::custom::find_source(provider_id) {
+        providers::custom::delete_session(&source, session_id, source_path)?
     } else {
         let roots = provider_roots(provider_id)?;
         delete_session_with_roots(provider_id, session_id, Path::new(source_path), &roots)?
@@ -1169,6 +1268,18 @@ fn delete_session_with_roots(
 }
 
 fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
+    // 动态自定义源的 provider_id 就是 descriptor 的 id，根来自配置而不是编译期代码。
+    if let Some(source) = providers::custom::find_source(provider_id) {
+        let root = source.root_path();
+        if !root.is_absolute() {
+            return Err(format!(
+                "自定义 Agent「{}」的会话路径不是绝对路径：{}",
+                source.name,
+                root.display()
+            ));
+        }
+        return Ok(vec![root]);
+    }
     let roots = match provider_id {
         "codex" => codex::session_roots(),
         "claude" => vec![crate::session_paths::claude_config_dir().join("projects")],
@@ -1176,6 +1287,9 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "copilot" => copilot::session_roots(),
         "opencode" => vec![opencode::get_opencode_data_dir()],
         "grokbuild" => grokbuild::session_roots(),
+        "halo" => halo::session_roots(),
+        "weworker" => weworker::session_roots(),
+        "astrbot" => astrbot::session_roots(),
         "pi" => pi::session_roots(),
         "deepseek" => deepseek::session_roots(),
         "zcode" => vec![zcode::database_path()

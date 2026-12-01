@@ -584,3 +584,35 @@ pub fn read_pi_native_defaults() -> Result<PiNativeDefaults, String> {
         .map_err(|error| format!("无法读取 Pi 设置 {}：{error}", path.display()))?;
     json5::from_str(&text).map_err(|error| format!("无法解析 Pi 设置 {}：{error}", path.display()))
 }
+
+/// Halo 数据根目录：对战 Halo 的 `getHaloDir()`，支持 `HALO_DATA_DIR` 覆盖，
+/// 开发态 `~/.halo-dev` 与发行态 `~/.halo` 都兼容。
+pub fn halo_home() -> PathBuf {
+    configured_dir("HALO_DATA_DIR").unwrap_or_else(|| home_dir().join(".halo"))
+}
+
+/// WeWorker 数据根目录：`~/.weworker`，可用 `WEWORKER_HOME` 覆盖。
+pub fn weworker_home() -> PathBuf {
+    configured_dir("WEWORKER_HOME").unwrap_or_else(|| home_dir().join(".weworker"))
+}
+
+/// AstrBot 数据目录候选（按优先级）。
+///
+/// AstrBot 的数据目录 = `<root>/data`，root 的解析规则见其 `astrbot_path.py`：
+/// - `ASTRBOT_ROOT` 显式覆盖（源码 CLI 启动也会设置它）
+/// - 桌面客户端运行时 root = `~/.astrbot`
+/// - 源码/Docker 运行 root = cwd（GUI 进程的 cwd 不可靠，这里不直接用）
+///
+/// 此外本机常见把源码 clone 到 `~/AstrBot` 后直接运行，数据即 `~/AstrBot/data`，
+/// 因此把它也作为候选。返回全部候选供 provider 逐个探测 `data_v4.db`。
+pub fn astrbot_data_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(root) = configured_dir("ASTRBOT_ROOT") {
+        dirs.push(root.join("data"));
+    }
+    // 桌面客户端：ASTRBOT_DESKTOP_CLIENT=1 时 root = ~/.astrbot
+    dirs.push(home_dir().join(".astrbot").join("data"));
+    // 常见源码目录名（macOS 大小写不敏感，AstrBot/astrbot 等价）
+    dirs.push(home_dir().join("AstrBot").join("data"));
+    dirs
+}

@@ -1,6 +1,6 @@
 [package]
 name = "agent-session-manager"
-version = "1.8.4"
+version = "1.9.1"
 description = "Standalone local session manager for coding agents"
 license = "MIT"
 edition = "2021"
@@ -40,6 +40,11 @@ sys-locale = "0.3"
 tempfile = "3"
 tauri-plugin-opener = "2"
 zstd = "0.13"
+# 全量导出压缩包：纯 Rust 实现、无系统 zip 工具依赖，跨平台一致。
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# 模型对接（M1）：同步 HTTP 客户端，OpenAI 兼容 /v1/chat/completions，无 async 运行时依赖。
+# rustls-tls 避免引入 OpenSSL 系统依赖（与 rusqlite bundled 同思路，保持离线可构建）。
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"

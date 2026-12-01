@@ -223,6 +223,53 @@ async fn get_pi_session_discovery(
         .map_err(|error| format!("读取 Pi 会话配置失败：{error}"))
 }
 
+/// 探测一个本机路径，推断它能否作为第三方 Agent 的只读会话源。
+#[tauri::command]
+async fn probe_agent_source(
+    input: String,
+    #[allow(non_snake_case)] componentName: Option<String>,
+) -> Result<session_manager::descriptor::ProbeReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::probe::resolve_and_probe(&input, componentName.as_deref())
+    })
+    .await
+    .map_err(|error| format!("探测失败：{error}"))?
+}
+
+/// 列出已保存的第三方 Agent 会话源（同时从磁盘刷新进程内注册表）。
+#[tauri::command]
+async fn list_custom_sources() -> Result<session_manager::descriptor::CustomSourceConfig, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::providers::custom::load_config)
+        .await
+        .map_err(|error| format!("读取自定义 Agent 配置失败：{error}"))?
+}
+
+#[tauri::command]
+async fn save_custom_source(
+    source: session_manager::descriptor::CustomSource,
+) -> Result<session_manager::descriptor::CustomSourceConfig, String> {
+    let config = tauri::async_runtime::spawn_blocking(move || {
+        session_manager::providers::custom::upsert_source(source)
+    })
+    .await
+    .map_err(|error| format!("保存自定义 Agent 失败：{error}"))??;
+    session_manager::cache::global().clear();
+    Ok(config)
+}
+
+#[tauri::command]
+async fn remove_custom_source(
+    id: String,
+) -> Result<session_manager::descriptor::CustomSourceConfig, String> {
+    let config = tauri::async_runtime::spawn_blocking(move || {
+        session_manager::providers::custom::remove_source(&id)
+    })
+    .await
+    .map_err(|error| format!("移除自定义 Agent 失败：{error}"))??;
+    session_manager::cache::global().clear();
+    Ok(config)
+}
+
 #[tauri::command]
 async fn sync_session_index(
     app: tauri::AppHandle,
@@ -456,6 +503,236 @@ async fn save_markdown_export(
     .map_err(|error| format!("导出会话失败：{error}"))?
 }
 
+/// 全量导出压缩包：前端遍历会话生成 Markdown 后，把 `(相对路径, 内容)` 条目打包成
+/// zip 并弹系统保存面板。条目路径必须为 zip 内相对路径，后端会拒绝越界（`..`）与绝对路径。
+#[tauri::command]
+async fn save_zip_export(
+    window: tauri::WebviewWindow,
+    #[allow(non_snake_case)] defaultFilename: String,
+    #[allow(non_snake_case)] defaultDir: Option<String>,
+    entries: Vec<session_manager::archive::ArchiveEntry>,
+) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    let owner_hwnd = window.hwnd().map(|hwnd| hwnd.0 as usize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let owner_hwnd = {
+        let _ = &window;
+        0usize
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::archive::save_zip_with_dialog(
+            owner_hwnd,
+            &defaultFilename,
+            defaultDir.as_deref(),
+            &entries,
+        )
+    })
+    .await
+    .map_err(|error| format!("导出压缩包失败：{error}"))?
+}
+
+/// 生成指定会话的结构化元数据标签（M2，无需模型）。
+#[tauri::command]
+async fn get_session_tags(
+    meta: session_manager::SessionMeta,
+) -> Result<session_manager::tagging::SessionTags, String> {
+    Ok(session_manager::tagging::SessionTags::from_meta(&meta))
+}
+
+/// 读取模型配置（M1）。文件不存在时返回默认空配置。
+#[tauri::command]
+async fn list_model_settings() -> Result<session_manager::llm::ModelSettings, String> {
+    session_manager::llm::load_settings()
+}
+
+/// 保存模型配置（M1）。原子写盘，`api_key` 仅存本地配置文件。
+#[tauri::command]
+async fn save_model_settings(settings: session_manager::llm::ModelSettings) -> Result<(), String> {
+    session_manager::llm::save_settings(&settings)
+}
+
+/// 测试模型连接：发一条极短消息验证端点与密钥，返回回复文本。
+#[tauri::command]
+async fn ping_model(config: session_manager::llm::ModelConfig) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::llm::ping(&config))
+        .await
+        .map_err(|error| format!("测试模型连接失败：{error}"))?
+}
+
+/// 对一条会话做语义打标（M3），需模型配置且已显式启用。
+#[tauri::command]
+async fn tag_session_with_model(
+    meta: session_manager::SessionMeta,
+) -> Result<session_manager::tagging_pipeline::TagOutcome, String> {
+    let config = require_tagging_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::tagging_pipeline::tag_session(&meta, &config)
+    })
+    .await
+    .map_err(|error| format!("打标失败：{error}"))
+}
+
+/// 批量语义打标（M3）。逐条调用模型，进度经 `onProgress` 回调。
+#[tauri::command]
+async fn tag_sessions_with_model(
+    metas: Vec<session_manager::SessionMeta>,
+) -> Result<Vec<session_manager::tagging_pipeline::TagOutcome>, String> {
+    let config = require_tagging_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut outcomes = Vec::with_capacity(metas.len());
+        for meta in &metas {
+            outcomes.push(session_manager::tagging_pipeline::tag_session(
+                meta, &config,
+            ));
+        }
+        outcomes
+    })
+    .await
+    .map_err(|error| format!("批量打标失败：{error}"))
+}
+
+/// 取当前启用的打标模型；未配置或未启用则报错（默认关闭，显式授权后才可用）。
+fn require_tagging_model() -> Result<session_manager::llm::ModelConfig, String> {
+    let settings = session_manager::llm::load_settings()?;
+    if !settings.tagging_enabled {
+        return Err("语义打标未启用：请先在设置中开启并配置模型".into());
+    }
+    let index = settings
+        .tagging_model_index
+        .ok_or_else(|| "未选择打标使用的模型".to_string())?;
+    let config = settings
+        .models
+        .get(index)
+        .ok_or_else(|| "打标模型配置不存在".to_string())?
+        .clone();
+    Ok(config)
+}
+
+fn require_evolution_model() -> Result<session_manager::llm::ModelConfig, String> {
+    let settings = session_manager::llm::load_settings()?;
+    if !settings.evolution_enabled {
+        return Err("本地自进化未启用：请先在模型配置中显式开启".into());
+    }
+    let index = settings
+        .evolution_model_index
+        .ok_or_else(|| "未选择自进化使用的模型".to_string())?;
+    settings
+        .models
+        .get(index)
+        .cloned()
+        .ok_or_else(|| "自进化模型配置不存在".into())
+}
+
+#[tauri::command]
+async fn get_evolution_overview() -> Result<session_manager::evolution::EvolutionOverview, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::overview)
+        .await
+        .map_err(|error| format!("读取本地记忆失败：{error}"))?
+}
+
+#[tauri::command]
+async fn evolve_sessions(
+    metas: Vec<session_manager::SessionMeta>,
+    #[allow(non_snake_case)] onProgress: tauri::ipc::Channel<
+        session_manager::evolution::EvolutionProgress,
+    >,
+) -> Result<Vec<session_manager::evolution::TagOutcomeLike>, String> {
+    let config = require_evolution_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::evolution::evolve_sessions(&metas, &config, |status| {
+            let _ = onProgress.send(status);
+        })
+    })
+    .await
+    .map_err(|error| format!("会话提炼失败：{error}"))?
+}
+
+#[tauri::command]
+async fn ask_evolved_memory(
+    question: String,
+    capture: bool,
+) -> Result<session_manager::evolution::AskOutcome, String> {
+    let config = require_evolution_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        session_manager::evolution::ask(&question, &config, capture)
+    })
+    .await
+    .map_err(|error| format!("经验问答失败：{error}"))?
+}
+
+#[tauri::command]
+async fn delete_evolution_asset(key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::delete_asset(&key))
+        .await
+        .map_err(|error| format!("删除本地记忆失败：{error}"))?
+}
+
+#[tauri::command]
+async fn preview_memory_export() -> Result<session_manager::evolution::ExportPreview, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::export_preview)
+        .await
+        .map_err(|error| format!("生成记忆预览失败：{error}"))?
+}
+
+#[tauri::command]
+async fn export_evolved_memory(
+    target: String,
+    project_dir: Option<String>,
+) -> Result<session_manager::evolution::ExportOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = session_manager::evolution::ExportTarget::parse(&target)?;
+        session_manager::evolution::export_memory(target, project_dir.as_deref())
+    })
+    .await
+    .map_err(|error| format!("导出本地记忆失败：{error}"))?
+}
+
+#[tauri::command]
+async fn list_prune_candidates() -> Result<Vec<session_manager::evolution::MemoryAsset>, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::prune_candidates)
+        .await
+        .map_err(|error| format!("读取待淘汰记忆失败：{error}"))?
+}
+
+/// 需求5：列出待确认的增量更新。
+#[tauri::command]
+async fn list_pending_updates() -> Result<Vec<session_manager::evolution::PendingUpdate>, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::list_pending_updates)
+        .await
+        .map_err(|error| format!("读取待确认更新失败：{error}"))?
+}
+
+/// 需求5：确认指定增量更新，写回资产并记录版本历史。
+#[tauri::command]
+async fn confirm_evolution_updates(
+    ids: Vec<String>,
+) -> Result<session_manager::evolution::ConfirmOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::confirm_updates(&ids))
+        .await
+        .map_err(|error| format!("确认增量更新失败：{error}"))?
+}
+
+/// 需求5：拒绝指定增量更新，不动已落地资产。
+#[tauri::command]
+async fn reject_evolution_updates(
+    ids: Vec<String>,
+) -> Result<session_manager::evolution::ConfirmOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::reject_updates(&ids))
+        .await
+        .map_err(|error| format!("拒绝增量更新失败：{error}"))?
+}
+
+/// 需求5：查看某条资产的版本演进历史。
+#[tauri::command]
+async fn evolution_asset_history(
+    key: String,
+) -> Result<Vec<session_manager::evolution::PendingUpdate>, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::asset_history(&key))
+        .await
+        .map_err(|error| format!("读取版本历史失败：{error}"))?
+}
+
 #[tauri::command]
 fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
     let theme = match theme.as_str() {
@@ -509,6 +786,10 @@ pub fn run() {
                 app.handle().exit(0);
                 return Ok(());
             }
+            // 启动时加载探索功能保存的 descriptor；配置损坏不应阻止应用打开。
+            if let Err(error) = session_manager::providers::custom::load_config() {
+                eprintln!("加载自定义 Agent 配置失败：{error}");
+            }
             let menu = tray::create_tray_menu(app.handle())?;
             let mut tray_builder = TrayIconBuilder::with_id(tray::TRAY_ID)
                 .tooltip("Agent会话管理")
@@ -535,6 +816,10 @@ pub fn run() {
             delete_session,
             delete_sessions,
             get_pi_session_discovery,
+            probe_agent_source,
+            list_custom_sources,
+            save_custom_source,
+            remove_custom_source,
             sync_session_index,
             search_session_content,
             cancel_session_content_search,
@@ -542,6 +827,24 @@ pub fn run() {
             open_external_url,
             reveal_session_path,
             save_markdown_export,
+            save_zip_export,
+            get_session_tags,
+            list_model_settings,
+            save_model_settings,
+            ping_model,
+            tag_session_with_model,
+            tag_sessions_with_model,
+            get_evolution_overview,
+            evolve_sessions,
+            ask_evolved_memory,
+            delete_evolution_asset,
+            preview_memory_export,
+            export_evolved_memory,
+            list_prune_candidates,
+            list_pending_updates,
+            confirm_evolution_updates,
+            reject_evolution_updates,
+            evolution_asset_history,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

@@ -1,6 +1,16 @@
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Github, Minus, Moon, Sparkles, Square, Sun, X } from "lucide-react";
+import {
+  Bot,
+  BrainCircuit,
+  Github,
+  Minus,
+  Moon,
+  Sparkles,
+  Square,
+  Sun,
+  X,
+} from "lucide-react";
 import appIcon from "@/icons/app-icon.png";
 import {
   APP_VERSION,
@@ -34,6 +44,8 @@ interface AppTitleBarProps {
   resolvedTheme: "light" | "dark";
   onSetTheme: (theme: "light" | "dark" | "system") => void;
   onOpenUrl: (url: string) => void;
+  onOpenModelSettings: () => void;
+  onOpenEvolution: () => void;
 }
 
 export function AppTitleBar({
@@ -41,6 +53,8 @@ export function AppTitleBar({
   resolvedTheme,
   onSetTheme,
   onOpenUrl,
+  onOpenModelSettings,
+  onOpenEvolution,
 }: AppTitleBarProps) {
   const { t } = useTranslation();
   const showWinControls = isWindows();
@@ -165,6 +179,44 @@ export function AppTitleBar({
                 : t("sessionManager.switchToDarkTheme", {
                     defaultValue: "切换到暗色主题",
                   })}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
+        <div className="asm-topbar-capsule">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="asm-topbar-btn is-icon"
+                aria-label="本地记忆中心"
+                onClick={onOpenEvolution}
+              >
+                <BrainCircuit className="size-3.5" aria-hidden="true" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>本地记忆中心 · 提炼与经验问答</TooltipContent>
+          </Tooltip>
+        </div>
+
+        <div className="asm-topbar-capsule">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="asm-topbar-btn is-icon"
+                aria-label={t("sessionManager.modelSettingsTitle", {
+                  defaultValue: "模型配置",
+                })}
+                onClick={onOpenModelSettings}
+              >
+                <Bot className="size-3.5" aria-hidden="true" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("sessionManager.modelSettingsTitle", {
+                defaultValue: "模型配置",
+              })}
             </TooltipContent>
           </Tooltip>
         </div>
