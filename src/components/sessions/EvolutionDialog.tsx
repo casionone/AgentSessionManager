@@ -14,6 +14,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -325,16 +326,13 @@ export function EvolutionDialog({
 
   return (
     <>
-      <Dialog
-        open={open}
-        onOpenChange={(value) => !evolving && !asking && onOpenChange(value)}
-      >
+      <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           className="h-[85vh] max-w-5xl"
           data-testid="evolution-dialog"
         >
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex items-center gap-2 pr-8">
               <BrainCircuit className="size-5 text-primary" />
               本地记忆中心
             </DialogTitle>
@@ -342,6 +340,17 @@ export function EvolutionDialog({
               从所选历史会话沉淀经验，再在下一次问题中召回。资产保存在本机
               SQLite，不修改原始 Agent 会话，也不会训练模型。
             </DialogDescription>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="关闭本地记忆中心"
+              data-testid="evolution-dialog-close"
+              onClick={() => onOpenChange(false)}
+              className="absolute right-4 top-4 size-8"
+            >
+              <X className="size-4" />
+            </Button>
           </DialogHeader>
 
           {overviewQuery.isLoading ? (
