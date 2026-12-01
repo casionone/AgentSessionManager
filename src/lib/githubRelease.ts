@@ -2,10 +2,10 @@ import packageMetadata from "../../package.json";
 
 export const APP_VERSION = packageMetadata.version;
 export const GITHUB_REPOSITORY_URL =
-  "https://github.com/zhuchongba-01/AgentSessionManager";
+  "https://github.com/casionone/AgentSessionManager";
 export const GITHUB_LATEST_RELEASE_URL = `${GITHUB_REPOSITORY_URL}/releases/latest`;
 export const GITHUB_LATEST_RELEASE_API =
-  "https://api.github.com/repos/zhuchongba-01/AgentSessionManager/releases/latest";
+  "https://api.github.com/repos/casionone/AgentSessionManager/releases/latest";
 
 export type AvailableUpdate = {
   version: string;

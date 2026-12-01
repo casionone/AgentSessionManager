@@ -1,5 +1,5 @@
 #define MyAppName "Agent会话管理"
-#define MyAppVersion "1.8.8"
+#define MyAppVersion "1.8.9"
 #define MyAppExeName "Agent会话管理.exe"
 
 [Setup]

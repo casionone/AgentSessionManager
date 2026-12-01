@@ -392,22 +392,67 @@ export function EvolutionDialog({
               <aside className="flex max-h-[38vh] min-h-0 flex-col gap-3 overflow-y-auto border-b p-4 md:max-h-none md:border-b-0 md:border-r">
                 <div className="grid grid-cols-4 gap-1 md:grid-cols-2">
                   {[
-                    ["会话", overview?.stats.sessions ?? 0],
-                    ["原子", overview?.stats.atoms ?? 0],
-                    ["场景", overview?.stats.scenes ?? 0],
-                    ["Skill", overview?.stats.skills ?? 0],
-                    ["建议", overview?.stats.recommendations ?? 0],
-                  ].map(([label, count]) => (
-                    <div
-                      key={label}
-                      className="rounded-md bg-muted/50 p-2 text-center"
-                    >
-                      <div className="text-lg font-semibold">{count}</div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {label}
-                      </div>
-                    </div>
-                  ))}
+                    {
+                      label: "会话",
+                      count: overview?.stats.sessions ?? 0,
+                      filter: null,
+                    },
+                    {
+                      label: "原子",
+                      count: overview?.stats.atoms ?? 0,
+                      filter: "atom" as const,
+                    },
+                    {
+                      label: "场景",
+                      count: overview?.stats.scenes ?? 0,
+                      filter: "scene" as const,
+                    },
+                    {
+                      label: "Skill",
+                      count: overview?.stats.skills ?? 0,
+                      filter: "skill" as const,
+                    },
+                    {
+                      label: "建议",
+                      count: overview?.stats.recommendations ?? 0,
+                      filter: "recommendation" as const,
+                    },
+                  ].map(({ label, count, filter }) => {
+                    const content = (
+                      <>
+                        <div className="text-lg font-semibold">{count}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {label}
+                        </div>
+                      </>
+                    );
+                    if (!filter) {
+                      return (
+                        <div
+                          key={label}
+                          title="已提炼的会话数"
+                          className="rounded-md bg-muted/50 p-2 text-center"
+                        >
+                          {content}
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-label={`查看${label}资产（${count}）`}
+                        data-testid={`evolution-stat-${filter}`}
+                        onClick={() => {
+                          setAssetFilter(filter);
+                          setView("assets");
+                        }}
+                        className="rounded-md bg-muted/50 p-2 text-center transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                      >
+                        {content}
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium">选择历史会话</span>

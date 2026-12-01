@@ -1,6 +1,6 @@
 [package]
 name = "agent-session-manager"
-version = "1.8.8"
+version = "1.8.9"
 description = "Standalone local session manager for coding agents"
 license = "MIT"
 edition = "2021"

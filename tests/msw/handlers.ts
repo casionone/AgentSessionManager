@@ -15,7 +15,7 @@ import type { ContentRef, ImageRef } from "@/types";
 
 const TAURI_ENDPOINT = "http://tauri.local";
 const GITHUB_RELEASE_ENDPOINT =
-  "https://api.github.com/repos/zhuchongba-01/AgentSessionManager/releases/latest";
+  "https://api.github.com/repos/casionone/AgentSessionManager/releases/latest";
 const WIRE_TRUNCATE_THRESHOLD = 4096;
 const WIRE_PREVIEW_CHARS = 1500;
 
