@@ -695,6 +695,44 @@ async fn list_prune_candidates() -> Result<Vec<session_manager::evolution::Memor
         .map_err(|error| format!("读取待淘汰记忆失败：{error}"))?
 }
 
+/// 需求5：列出待确认的增量更新。
+#[tauri::command]
+async fn list_pending_updates() -> Result<Vec<session_manager::evolution::PendingUpdate>, String> {
+    tauri::async_runtime::spawn_blocking(session_manager::evolution::list_pending_updates)
+        .await
+        .map_err(|error| format!("读取待确认更新失败：{error}"))?
+}
+
+/// 需求5：确认指定增量更新，写回资产并记录版本历史。
+#[tauri::command]
+async fn confirm_evolution_updates(
+    ids: Vec<String>,
+) -> Result<session_manager::evolution::ConfirmOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::confirm_updates(&ids))
+        .await
+        .map_err(|error| format!("确认增量更新失败：{error}"))?
+}
+
+/// 需求5：拒绝指定增量更新，不动已落地资产。
+#[tauri::command]
+async fn reject_evolution_updates(
+    ids: Vec<String>,
+) -> Result<session_manager::evolution::ConfirmOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::reject_updates(&ids))
+        .await
+        .map_err(|error| format!("拒绝增量更新失败：{error}"))?
+}
+
+/// 需求5：查看某条资产的版本演进历史。
+#[tauri::command]
+async fn evolution_asset_history(
+    key: String,
+) -> Result<Vec<session_manager::evolution::PendingUpdate>, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::evolution::asset_history(&key))
+        .await
+        .map_err(|error| format!("读取版本历史失败：{error}"))?
+}
+
 #[tauri::command]
 fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
     let theme = match theme.as_str() {
@@ -803,6 +841,10 @@ pub fn run() {
             preview_memory_export,
             export_evolved_memory,
             list_prune_candidates,
+            list_pending_updates,
+            confirm_evolution_updates,
+            reject_evolution_updates,
+            evolution_asset_history,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

@@ -25,6 +25,13 @@ pub struct ModelConfig {
     pub api_key: String,
     /// 模型名，如 `deepseek-chat`。
     pub model: String,
+    /// 采样温度。留空则请求里不发送该字段，由服务端使用自己的默认值。
+    ///
+    /// 这是为了兼容「Code Plan」类端点（如方舟 `ark-code-latest`）：它实际是路由
+    /// 别名，会把请求分发到不同后端，部分后端严格要求 `temperature=1`，传 0.2
+    /// 会直接返回 400。留空是唯一在所有后端都合法的选择。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
 }
 
 /// 全部模型配置（持久化到 `models.json`）。
@@ -158,21 +165,25 @@ pub fn chat_complete(config: &ModelConfig, request: &ChatRequest) -> Result<Stri
     }
 
     let body = serde_json::to_vec(request).map_err(|e| format!("序列化请求失败：{e}"))?;
-    let response = req
-        .send_bytes(&body)
-        .map_err(|e| format!("调用模型失败：{e}"))?;
 
-    let status = response.status();
+    // ureq 对 4xx/5xx 会返回 `Error::Status`，其 Display 只有 "url: status code N"，
+    // 服务端给出的具体原因（如 temperature 约束）会被丢掉。这里主动取出响应体，
+    // 让用户和管理员能一眼看到根因，而不是只看到一个数字。
+    let response = match req.send_bytes(&body) {
+        Ok(response) => response,
+        Err(ureq::Error::Status(code, response)) => {
+            let text = response.into_string().unwrap_or_default();
+            return Err(format!(
+                "调用模型失败：HTTP {code} {}",
+                truncate(&text, 800)
+            ));
+        }
+        Err(other) => return Err(format!("调用模型失败：{other}")),
+    };
+
     let text = response
         .into_string()
         .map_err(|e| format!("读取模型响应失败：{e}"))?;
-
-    if !(200..300).contains(&status) {
-        return Err(format!(
-            "模型返回错误（HTTP {status}）：{}",
-            truncate(&text, 500)
-        ));
-    }
     extract_content(&text)
 }
 
@@ -193,7 +204,7 @@ pub fn ping(config: &ModelConfig) -> Result<String, String> {
             role: "user".to_string(),
             content: "ping".to_string(),
         }],
-        temperature: None,
+        temperature: config.temperature,
         max_tokens: Some(8),
         response_format: None,
     };
@@ -223,6 +234,7 @@ mod tests {
             base_url: "https://api.example.com/v1/".into(),
             api_key: "k".into(),
             model: "m".into(),
+            temperature: None,
         };
         let req = ChatRequest {
             model: "m".into(),
@@ -245,6 +257,7 @@ mod tests {
                 base_url: "https://api.deepseek.com/v1".into(),
                 api_key: "sk-test".into(),
                 model: "deepseek-chat".into(),
+                temperature: None,
             }],
             tagging_enabled: false,
             tagging_model_index: Some(0),
@@ -258,6 +271,53 @@ mod tests {
         assert!(!back.tagging_enabled);
     }
 
+    /// 诊断用：用本机真实配置打一次端点，把 ureq 的完整错误打印出来。
+    ///
+    /// 默认不执行（需真实密钥与网络）。排查线上 400 时用：
+    /// `cargo test --lib diagnostic_live_call -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要真实模型配置与网络，仅用于本地诊断"]
+    fn diagnostic_live_call_reports_full_error() {
+        let settings = load_settings().expect("应能读取 models.json");
+        let config = settings
+            .models
+            .get(settings.tagging_model_index.unwrap_or(0))
+            .expect("应存在模型配置")
+            .clone();
+
+        let request = ChatRequest {
+            model: config.model.clone(),
+            messages: vec![
+                ChatMessage {
+                    role: "system".into(),
+                    content: "你是会话分类助手。严格输出 JSON。".into(),
+                },
+                ChatMessage {
+                    role: "user".into(),
+                    content: "会话标题：测试\n\n会话正文：hello".into(),
+                },
+            ],
+            temperature: config.temperature,
+            max_tokens: Some(300),
+            response_format: Some(ResponseFormat {
+                kind: "json_object".to_string(),
+            }),
+        };
+
+        let endpoint = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
+        println!("[diag] endpoint = {endpoint}");
+        println!("[diag] model    = {}", config.model);
+        println!(
+            "[diag] body     = {}",
+            serde_json::to_string(&request).unwrap_or_default()
+        );
+
+        match chat_complete(&config, &request) {
+            Ok(text) => println!("[diag] OK -> {text}"),
+            Err(e) => println!("[diag] ERR  -> {e}"),
+        }
+    }
+
     #[test]
     fn save_and_load_settings_roundtrip() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -268,6 +328,7 @@ mod tests {
                 base_url: "http://127.0.0.1:11434/v1".into(),
                 api_key: "".into(),
                 model: "qwen2.5".into(),
+                temperature: None,
             }],
             tagging_enabled: true,
             tagging_model_index: Some(0),

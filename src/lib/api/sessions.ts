@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveEntry,
+  ConfirmOutcome,
   ContentRef,
   ContentSearchResult,
   CustomSource,
@@ -16,6 +17,7 @@ import type {
   MemoryExportTarget,
   ModelConfig,
   ModelSettings,
+  PendingUpdate,
   ProbeReport,
   SessionIndexStatus,
   SessionMessage,
@@ -474,6 +476,26 @@ export const sessionsApi = {
   /** 长期未被召回的低价值记忆，供用户确认后清理。 */
   async listPruneCandidates(): Promise<MemoryAsset[]> {
     return await invoke<MemoryAsset[]>("list_prune_candidates");
+  },
+
+  /** 列出待确认的增量更新。 */
+  async listPendingUpdates(): Promise<PendingUpdate[]> {
+    return await invoke<PendingUpdate[]>("list_pending_updates");
+  },
+
+  /** 确认指定增量更新，写回资产并记录版本历史。 */
+  async confirmEvolutionUpdates(ids: string[]): Promise<ConfirmOutcome> {
+    return await invoke<ConfirmOutcome>("confirm_evolution_updates", { ids });
+  },
+
+  /** 拒绝指定增量更新，不动已落地资产。 */
+  async rejectEvolutionUpdates(ids: string[]): Promise<ConfirmOutcome> {
+    return await invoke<ConfirmOutcome>("reject_evolution_updates", { ids });
+  },
+
+  /** 查看某条资产的版本演进历史。 */
+  async evolutionAssetHistory(key: string): Promise<PendingUpdate[]> {
+    return await invoke<PendingUpdate[]>("evolution_asset_history", { key });
   },
 
   /** 探测本机路径能否作为第三方 Agent 的只读会话源。 */

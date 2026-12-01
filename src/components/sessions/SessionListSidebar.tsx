@@ -13,8 +13,10 @@ import {
   FileSearch,
   FolderOpen,
   MessageSquare,
+  Loader2,
   RefreshCw,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -94,6 +96,8 @@ interface SessionListSidebarProps {
   allFilteredSelected: boolean;
   onToggleSelectAll: () => void;
   onClearSelection: () => void;
+  onBatchTag?: () => void;
+  isBatchTagging?: boolean;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   searchTerms: string[];
@@ -161,6 +165,8 @@ export function SessionListSidebar({
   allFilteredSelected,
   onToggleSelectAll,
   onClearSelection,
+  onBatchTag,
+  isBatchTagging = false,
   searchQuery,
   onSearchQueryChange,
   searchTerms,
@@ -1112,6 +1118,26 @@ export function SessionListSidebar({
               })}
             </span>
             <span className="asm-toolbar-spacer" />
+            {onBatchTag && selectedDeletableSessions.length > 0 && (
+              <button
+                type="button"
+                className="asm-status-action"
+                disabled={isBatchTagging}
+                onClick={onBatchTag}
+                title={t("sessionManager.batchTagTooltip", {
+                  defaultValue: "调用配置的模型为已选会话生成语义标签",
+                })}
+              >
+                {isBatchTagging ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                {t("sessionManager.batchTag", {
+                  defaultValue: "批量打标",
+                })}
+              </button>
+            )}
             {deletableFilteredSessions.length > 0 && (
               <button
                 type="button"

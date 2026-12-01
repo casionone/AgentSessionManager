@@ -36,6 +36,7 @@ import { AppLaunchSplash, useAppLaunchSplash } from "./AppLaunchSplash";
 import { AppTitleBar } from "./AppTitleBar";
 import { CustomSourceDialog } from "./CustomSourceDialog";
 import { ModelSettingsDialog } from "./ModelSettingsDialog";
+import { AgentSettingsDialog } from "./AgentSettingsDialog";
 import { EvolutionDialog } from "./EvolutionDialog";
 import { SessionListSidebar } from "./SessionListSidebar";
 import { buildExportAllEntries } from "./exportAllSessions";
@@ -218,6 +219,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   const [selectionMode, setSelectionMode] = useState(false);
   const [customSourcesOpen, setCustomSourcesOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [isExportingAll, setIsExportingAll] = useState(false);
   const [availableUpdate, setAvailableUpdate] =
@@ -989,6 +991,86 @@ export function SessionManagerPage({ appId }: { appId: string }) {
     [sessions, selectedSessionKeys],
   );
 
+  const [batchTagging, setBatchTagging] = useState(false);
+
+  /**
+   * 对当前多选会话批量语义打标。
+   *
+   * 逐条调用单条打标命令而非后端的 `tag_sessions_with_model`：后者在一个
+   * spawn_blocking 里跑完才返回，无法给出进度，几十条会话时界面会长时间卡在
+   * 同一个提示上。逐条调用可以在每条完成后刷新 toast，并让用户在某条失败时
+   * 立即看到原因。单条调用复用同一份模型配置，语义与批量接口一致。
+   */
+  const handleBatchTag = useCallback(async () => {
+    if (batchTagging || selectedSessions.length === 0) return;
+    setBatchTagging(true);
+    const total = selectedSessions.length;
+    const toastId = toast.loading(
+      t("sessionManager.batchTagProgress", {
+        defaultValue: "正在打标 {{done}}/{{total}}",
+        done: 0,
+        total,
+      }),
+    );
+    let succeeded = 0;
+    let firstError: string | undefined;
+    try {
+      for (let i = 0; i < selectedSessions.length; i += 1) {
+        let error: string | undefined;
+        try {
+          const outcome = await sessionsApi.tagSession(selectedSessions[i]);
+          error = outcome.error;
+        } catch (e) {
+          error = extractErrorMessage(e);
+        }
+        if (error) {
+          firstError ??= error;
+        } else {
+          succeeded += 1;
+        }
+        toast.loading(
+          t("sessionManager.batchTagProgress", {
+            defaultValue: "正在打标 {{done}}/{{total}}",
+            done: i + 1,
+            total,
+          }),
+          { id: toastId },
+        );
+      }
+
+      const failed = total - succeeded;
+      if (failed === 0) {
+        toast.success(
+          t("sessionManager.batchTagDone", {
+            defaultValue: "已完成 {{count}} 条会话的打标",
+            count: succeeded,
+          }),
+          { id: toastId },
+        );
+      } else {
+        toast.error(
+          t("sessionManager.batchTagPartial", {
+            defaultValue: "成功 {{ok}} 条，失败 {{bad}} 条：{{error}}",
+            ok: succeeded,
+            bad: failed,
+            error: firstError ?? "未知错误",
+          }),
+          { id: toastId, duration: 12_000 },
+        );
+      }
+    } catch (error) {
+      toast.error(
+        t("sessionManager.tagFailed", {
+          defaultValue: "打标失败：{{error}}",
+          error: extractErrorMessage(error),
+        }),
+        { id: toastId },
+      );
+    } finally {
+      setBatchTagging(false);
+    }
+  }, [batchTagging, selectedSessions, t]);
+
   const providerCount = useMemo(
     () => new Set(sessions.map((session) => session.providerId)).size,
     [sessions],
@@ -1350,7 +1432,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
             resolvedTheme={resolvedTheme}
             onSetTheme={setTheme}
             onOpenUrl={handleOpenUrl}
-            onOpenModelSettings={() => setModelSettingsOpen(true)}
+            onOpenModelSettings={() => setAgentSettingsOpen(true)}
             onOpenEvolution={() => setEvolutionOpen(true)}
           />
 
@@ -1425,6 +1507,8 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                 allFilteredSelected={allFilteredSelected}
                 onToggleSelectAll={handleToggleSelectAll}
                 onClearSelection={() => setSelectedSessionKeys(new Set())}
+                onBatchTag={() => void handleBatchTag()}
+                isBatchTagging={batchTagging}
                 searchQuery={searchQuery}
                 onSearchQueryChange={setSearchQuery}
                 searchTerms={searchTerms}
@@ -1544,8 +1628,14 @@ export function SessionManagerPage({ appId }: { appId: string }) {
           preferredSessions={selectedSessions}
           onConfigure={() => {
             setEvolutionOpen(false);
-            setModelSettingsOpen(true);
+            setAgentSettingsOpen(true);
           }}
+        />
+
+        <AgentSettingsDialog
+          open={agentSettingsOpen}
+          onOpenChange={setAgentSettingsOpen}
+          onOpenAdvanced={() => setModelSettingsOpen(true)}
         />
 
         <ModelSettingsDialog

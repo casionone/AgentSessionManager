@@ -34,6 +34,7 @@ const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
 const toastWarningMock = vi.fn();
 const toastInfoMock = vi.fn();
+const toastLoadingMock = vi.fn((..._args: unknown[]) => "batch-tag-toast");
 const GROUP_EXPANSION_STORAGE_KEY = "agent-session-manager.groupExpansionState";
 
 vi.mock("sonner", () => ({
@@ -42,6 +43,7 @@ vi.mock("sonner", () => ({
     error: (...args: unknown[]) => toastErrorMock(...args),
     warning: (...args: unknown[]) => toastWarningMock(...args),
     info: (...args: unknown[]) => toastInfoMock(...args),
+    loading: (...args: unknown[]) => toastLoadingMock(...args),
   },
 }));
 
@@ -1084,6 +1086,54 @@ describe("SessionManagerPage", () => {
     for (const title of ["Alpha Session", "Beta Session", "Gamma Session"]) {
       expect(within(details).getByText(title)).toBeInTheDocument();
     }
+  });
+
+  it("batch tagging calls the model per session and updates progress", async () => {
+    const sessions: SessionMeta[] = Array.from({ length: 3 }, (_, i) => ({
+      providerId: "codex",
+      sessionId: `tag-${i}`,
+      title: `Tag Session ${i}`,
+      sourcePath: `/mock/tag/session-${i}.jsonl`,
+      lastActiveAt: 1000 - i,
+    }));
+    setSessionFixtures(sessions, {});
+    const tagSpy = vi
+      .spyOn(sessionsApi, "tagSession")
+      .mockImplementation(async (meta) => ({
+        sessionId: meta.sessionId,
+        tags: {
+          structured: { agent: "codex" },
+          semantic: {
+            domains: ["前端"],
+            taskTypes: ["功能开发"],
+            oneLine: "测试",
+          },
+        },
+      }));
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Tag Session 0" }),
+      ).toBeInTheDocument(),
+    );
+
+    await switchToGroupedView();
+    fireEvent.click(screen.getByRole("button", { name: "多选删除" }));
+    fireEvent.click(screen.getByRole("button", { name: /全选筛选结果/i }));
+    fireEvent.click(screen.getByRole("button", { name: /批量打标/i }));
+
+    await waitFor(() => expect(tagSpy).toHaveBeenCalledTimes(3));
+    // 逐条调用，每条完成后刷新一次进度（1/3、2/3、3/3）
+    const progressCalls = toastLoadingMock.mock.calls.filter(
+      (args: unknown[]) =>
+        typeof args[0] === "string" && args[0].includes("正在打标"),
+    );
+    expect(progressCalls.length).toBeGreaterThanOrEqual(3);
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+    expect(tagSpy).toHaveBeenCalledTimes(3);
+
+    tagSpy.mockRestore();
   });
 
   /**

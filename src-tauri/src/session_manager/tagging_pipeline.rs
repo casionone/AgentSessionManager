@@ -95,7 +95,7 @@ fn infer_semantic(
     let request = ChatRequest {
         model: config.model.clone(),
         messages: build_tagging_messages(title, content),
-        temperature: Some(0.2),
+        temperature: config.temperature,
         max_tokens: Some(300),
         response_format: Some(ResponseFormat {
             kind: "json_object".to_string(),
@@ -191,6 +191,39 @@ mod tests {
         assert!(user.content.contains("已截断"));
     }
 
+    /// 诊断用：扫描本机真实会话并走完整打标路径，验证端到端可用。
+    /// `cargo test --lib diagnostic_real_session -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要真实模型配置与会话文件，仅用于本地诊断"]
+    fn diagnostic_real_session_tag_end_to_end() {
+        let settings = llm::load_settings().expect("应能读取 models.json");
+        let config = settings
+            .models
+            .get(settings.tagging_model_index.unwrap_or(0))
+            .expect("应存在模型配置")
+            .clone();
+
+        let metas = crate::session_manager::scan_sessions();
+        let meta = metas
+            .iter()
+            .find(|m| {
+                m.source_path
+                    .as_deref()
+                    .map(|p| p.ends_with(".jsonl"))
+                    .unwrap_or(false)
+            })
+            .expect("应能找到真实会话");
+        println!("[diag] session = {:?}", meta.session_id);
+        println!("[diag] source  = {:?}", meta.source_path);
+        println!("[diag] provider = {}", meta.provider_id);
+
+        let outcome = tag_session(meta, &config);
+        match outcome.error {
+            Some(e) => println!("[diag] ERR -> {e}"),
+            None => println!("[diag] OK  -> {:?}", outcome.tags.and_then(|t| t.semantic)),
+        }
+    }
+
     #[test]
     fn infer_semantic_rejects_empty_content() {
         let config = ModelConfig {
@@ -198,6 +231,7 @@ mod tests {
             base_url: "http://x".into(),
             api_key: "".into(),
             model: "m".into(),
+            temperature: None,
         };
         assert!(infer_semantic(&config, "t", "").is_err());
     }

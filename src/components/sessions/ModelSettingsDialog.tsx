@@ -373,6 +373,41 @@ export function ModelSettingsDialog({
                   }
                 />
               </label>
+              <label className="block space-y-1 text-xs">
+                <span>
+                  {t("sessionManager.agentSettingsTemperature", {
+                    defaultValue: "温度（留空=服务端默认，推荐）",
+                  })}
+                </span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="2"
+                  className="w-full rounded border bg-background px-2 py-1.5 text-sm"
+                  value={model.temperature ?? ""}
+                  placeholder={t(
+                    "sessionManager.agentSettingsTemperatureHint",
+                    {
+                      defaultValue: "留空",
+                    },
+                  )}
+                  onChange={(e) =>
+                    patchModel(index, {
+                      temperature:
+                        e.target.value === ""
+                          ? undefined
+                          : Number(e.target.value),
+                    })
+                  }
+                />
+                <span className="block text-muted-foreground">
+                  {t("sessionManager.agentSettingsTemperatureNote", {
+                    defaultValue:
+                      "Code Plan 类端点会路由到不同后端，留空可避开 temperature 约束导致的 400。",
+                  })}
+                </span>
+              </label>
             </div>
           ))}
 

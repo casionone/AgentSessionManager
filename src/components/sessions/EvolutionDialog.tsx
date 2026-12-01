@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Database,
   FileSearch,
+  GitCompareArrows,
   Layers3,
   Loader2,
   MessageSquareText,
@@ -13,6 +14,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -32,6 +34,7 @@ import type {
   EvolutionProgress,
   MemoryAsset,
   MemoryExportTarget,
+  PendingUpdate,
   SessionMeta,
 } from "@/types";
 import { getSessionKey } from "./utils";
@@ -44,8 +47,8 @@ interface EvolutionDialogProps {
   onConfigure: () => void;
 }
 
-type View = "ask" | "assets" | "persona" | "export";
-type AssetFilter = "all" | "atom" | "scene" | "skill";
+type View = "ask" | "assets" | "persona" | "pending" | "export";
+type AssetFilter = "all" | "atom" | "scene" | "skill" | "recommendation";
 
 const assetKindLabel = (kind: string) => {
   if (kind === "scene") return "L2 场景";
@@ -56,6 +59,7 @@ const assetKindLabel = (kind: string) => {
     "atom:preference": "长期偏好",
     "atom:constraint": "约束",
     "atom:failure": "失败经验",
+    recommendation: "后续建议",
   };
   return labels[kind] ?? "L1 原子记忆";
 };
@@ -85,6 +89,9 @@ export function EvolutionDialog({
   const [exportDir, setExportDir] = useState("");
   const [pruneCandidates, setPruneCandidates] = useState<MemoryAsset[]>([]);
   const [pruning, setPruning] = useState(false);
+  // 需求5：待确认的增量更新与多选。
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const [resolving, setResolving] = useState(false);
 
   const overviewQuery = useQuery({
     queryKey: ["evolutionOverview"],
@@ -92,6 +99,21 @@ export function EvolutionDialog({
     enabled: open,
   });
   const overview = overviewQuery.data;
+
+  const pendingQuery = useQuery({
+    queryKey: ["evolutionPending"],
+    queryFn: () => sessionsApi.listPendingUpdates(),
+    enabled: open,
+  });
+  const pendingUpdates = pendingQuery.data ?? [];
+
+  /** 确认或拒绝后刷新两侧数据，避免计数与列表不同步。 */
+  const refreshEvolution = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["evolutionOverview"] }),
+      queryClient.invalidateQueries({ queryKey: ["evolutionPending"] }),
+    ]);
+  }, [queryClient]);
 
   useEffect(() => {
     if (!open) return;
@@ -140,7 +162,41 @@ export function EvolutionDialog({
   }, [assetFilter, overview?.assets, search]);
 
   const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["evolutionOverview"] });
+    await refreshEvolution();
+  };
+
+  /** 确认所选增量更新：写回资产并递增版本。 */
+  const confirmPending = async () => {
+    if (pendingIds.size === 0 || resolving) return;
+    setResolving(true);
+    try {
+      const outcome = await sessionsApi.confirmEvolutionUpdates([
+        ...pendingIds,
+      ]);
+      setPendingIds(new Set());
+      await refreshEvolution();
+      toast.success(`已应用 ${outcome.applied} 条增量更新`);
+    } catch (error) {
+      toast.error(`确认失败：${extractErrorMessage(error)}`);
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  /** 拒绝所选增量更新：丢弃提议，已落地资产不变。 */
+  const rejectPending = async () => {
+    if (pendingIds.size === 0 || resolving) return;
+    setResolving(true);
+    try {
+      const outcome = await sessionsApi.rejectEvolutionUpdates([...pendingIds]);
+      setPendingIds(new Set());
+      await refreshEvolution();
+      toast.success(`已忽略 ${outcome.rejected} 条增量更新`);
+    } catch (error) {
+      toast.error(`操作失败：${extractErrorMessage(error)}`);
+    } finally {
+      setResolving(false);
+    }
   };
 
   const evolve = async () => {
@@ -331,6 +387,7 @@ export function EvolutionDialog({
                     ["原子", overview?.stats.atoms ?? 0],
                     ["场景", overview?.stats.scenes ?? 0],
                     ["Skill", overview?.stats.skills ?? 0],
+                    ["建议", overview?.stats.recommendations ?? 0],
                   ].map(([label, count]) => (
                     <div
                       key={label}
@@ -444,6 +501,7 @@ export function EvolutionDialog({
                       ["ask", MessageSquareText, "经验问答"],
                       ["assets", Layers3, "记忆资产"],
                       ["persona", BrainCircuit, "长期画像"],
+                      ["pending", GitCompareArrows, "增量确认"],
                       ["export", Database, "回流 Agent"],
                     ] as const
                   ).map(([id, Icon, label]) => (
@@ -566,6 +624,7 @@ export function EvolutionDialog({
                         <option value="atom">L1 原子记忆</option>
                         <option value="scene">L2 场景</option>
                         <option value="skill">Skill</option>
+                        <option value="recommendation">后续建议</option>
                       </select>
                     </div>
                     {filteredAssets.map((asset) => (
@@ -609,6 +668,133 @@ export function EvolutionDialog({
                       <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
                         <Database className="size-7" />
                         暂无匹配资产，请先选择会话并提炼
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {view === "pending" && (
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                    <div className="rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
+                      新资产会直接沉淀；对已有记忆的
+                      <b className="text-foreground">增量更新</b>与
+                      <b className="text-foreground">推翻</b>
+                      只会进入这里，必须你确认后才会写回。每条都带版本信息，可逐字对比前后内容。
+                    </div>
+
+                    {pendingUpdates.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2">
+                        <span className="text-xs text-muted-foreground">
+                          已选 {pendingIds.size} / {pendingUpdates.length}
+                        </span>
+                        <div className="flex-1" />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={pendingIds.size === 0 || resolving}
+                          onClick={() => void rejectPending()}
+                        >
+                          <XCircle className="mr-1 size-3.5" />
+                          忽略所选
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={pendingIds.size === 0 || resolving}
+                          onClick={() => void confirmPending()}
+                        >
+                          {resolving ? (
+                            <Loader2 className="mr-1 size-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="mr-1 size-3.5" />
+                          )}
+                          确认并应用
+                        </Button>
+                      </div>
+                    )}
+
+                    {pendingUpdates.length === 0 ? (
+                      <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
+                        没有待确认的增量更新。提炼结果都是新资产时会自动沉淀。
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {pendingUpdates.map((item: PendingUpdate) => {
+                          const checked = pendingIds.has(item.id);
+                          const isRetract = item.action === "retract";
+                          return (
+                            <div
+                              key={item.id}
+                              className="rounded-lg border p-3 text-sm"
+                            >
+                              <div className="flex items-start gap-3">
+                                <Checkbox
+                                  checked={checked}
+                                  onCheckedChange={(value) => {
+                                    setPendingIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (value === true) next.add(item.id);
+                                      else next.delete(item.id);
+                                      return next;
+                                    });
+                                  }}
+                                  className="mt-1"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-medium">
+                                      {item.title}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                        isRetract
+                                          ? "bg-destructive/10 text-destructive"
+                                          : "bg-primary/10 text-primary"
+                                      }`}
+                                    >
+                                      {isRetract ? "推翻" : "增量更新"}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-muted-foreground">
+                                      v{item.previousVersion} → v
+                                      {item.proposedVersion}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 text-[11px] text-muted-foreground">
+                                    {assetKindLabel(item.kind)} ·{" "}
+                                    {item.project || "通用"} ·{" "}
+                                    {item.sourceLabel}
+                                  </div>
+
+                                  {isRetract ? (
+                                    <p className="mt-2 rounded bg-muted/40 p-2 text-xs leading-5 line-through opacity-70">
+                                      {item.previousContent}
+                                    </p>
+                                  ) : (
+                                    <div className="mt-2 grid gap-2 md:grid-cols-2">
+                                      <div className="rounded bg-muted/40 p-2">
+                                        <div className="mb-1 text-[10px] font-medium text-muted-foreground">
+                                          当前 v{item.previousVersion}
+                                        </div>
+                                        <p className="text-xs leading-5 opacity-75">
+                                          {item.previousContent || "（无）"}
+                                        </p>
+                                      </div>
+                                      <div className="rounded bg-primary/5 p-2 ring-1 ring-primary/20">
+                                        <div className="mb-1 text-[10px] font-medium text-primary">
+                                          建议 v{item.proposedVersion}
+                                        </div>
+                                        <p className="text-xs leading-5">
+                                          {item.proposedContent}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

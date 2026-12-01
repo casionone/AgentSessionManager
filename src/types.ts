@@ -359,6 +359,12 @@ export interface ModelConfig {
   baseUrl: string;
   apiKey?: string;
   model: string;
+  /**
+   * 采样温度。留空则不发送该字段，由服务端决定。
+   * Code Plan 类端点（如方舟 ark-code-latest）会路由到不同后端，
+   * 部分后端只允许 temperature=1，留空是唯一全兼容的选择。
+   */
+  temperature?: number;
 }
 
 /**
@@ -394,9 +400,38 @@ export interface EvolutionStats {
   atoms: number;
   scenes: number;
   skills: number;
+  /** 基于会话给出的后续使用建议。 */
+  recommendations: number;
+  /** 等待确认的增量更新数。 */
+  pending: number;
   questions: number;
   persona: string;
   updatedAt?: number;
+}
+
+/** 待确认的增量更新。确认后才写回资产并记录新版本。 */
+export interface PendingUpdate {
+  id: string;
+  action: "new" | "update" | "retract";
+  assetKey: string;
+  kind: string;
+  title: string;
+  proposedContent: string;
+  previousVersion: number;
+  previousContent: string;
+  proposedVersion: number;
+  project: string;
+  sourceLabel: string;
+  priority: number;
+  triggerText: string;
+  createdAt: number;
+  revision: string;
+}
+
+export interface ConfirmOutcome {
+  accepted: number;
+  rejected: number;
+  applied: number;
 }
 
 export interface MemoryAsset {
