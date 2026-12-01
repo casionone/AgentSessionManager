@@ -9,6 +9,7 @@ import {
   Plus,
   ShieldAlert,
   Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -222,7 +223,7 @@ export function ModelSettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle className="pr-8">
             {t("sessionManager.modelSettingsTitle", {
               defaultValue: "模型配置",
             })}
@@ -233,9 +234,20 @@ export function ModelSettingsDialog({
                 "配置用于语义打标和本地自进化的 OpenAI 兼容模型。两项能力分别授权，均默认关闭。",
             })}
           </DialogDescription>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="关闭模型配置"
+            data-testid="model-settings-dialog-close"
+            onClick={() => onOpenChange(false)}
+            className="absolute right-4 top-4 size-8"
+          >
+            <X className="size-4" />
+          </Button>
         </DialogHeader>
 
-        <div className="space-y-4 py-2">
+        <div className="space-y-4 px-6 py-2">
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
             <div className="flex items-start gap-2">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" />

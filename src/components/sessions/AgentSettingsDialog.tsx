@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  X,
   Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -333,7 +334,7 @@ export function AgentSettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[88vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="flex items-center gap-2 pr-8">
             <Settings2 className="size-4" />
             {t("sessionManager.agentSettingsTitle", {
               defaultValue: "设置",
@@ -345,9 +346,20 @@ export function AgentSettingsDialog({
                 "集中管理模型端点与能力开关。点击卡片即可切换当前使用的模型，立即生效。",
             })}
           </DialogDescription>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="关闭设置"
+            data-testid="agent-settings-dialog-close"
+            onClick={() => onOpenChange(false)}
+            className="absolute right-4 top-4 size-8"
+          >
+            <X className="size-4" />
+          </Button>
         </DialogHeader>
 
-        <div className="space-y-5 py-2">
+        <div className="space-y-5 px-6 py-2">
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
             <div className="flex items-start gap-2">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" />
@@ -732,7 +744,7 @@ export function AgentSettingsDialog({
         </div>
 
         {onOpenAdvanced && (
-          <div className="flex justify-end border-t pt-3">
+          <div className="flex justify-end border-t px-6 py-3">
             <Button
               type="button"
               variant="link"
