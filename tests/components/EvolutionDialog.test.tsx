@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EvolutionDialog } from "@/components/sessions/EvolutionDialog";
 import { sessionsApi } from "@/lib/api/sessions";
+import type { SessionMeta } from "@/types";
 
 vi.mock("@/lib/api/sessions", () => ({
   sessionsApi: {
@@ -27,7 +28,10 @@ vi.mock("@/lib/api/sessions", () => ({
 }));
 
 describe("EvolutionDialog", () => {
-  const renderDialog = (onOpenChange: (open: boolean) => void) => {
+  const renderDialog = (
+    onOpenChange: (open: boolean) => void,
+    sessions: SessionMeta[] = [],
+  ) => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -36,7 +40,7 @@ describe("EvolutionDialog", () => {
         <EvolutionDialog
           open
           onOpenChange={onOpenChange}
-          sessions={[]}
+          sessions={sessions}
           preferredSessions={[]}
           onConfigure={() => {}}
         />
@@ -90,6 +94,44 @@ describe("EvolutionDialog", () => {
 
     fireEvent.click(screen.getByTestId("evolution-stat-skill"));
     expect(screen.getByLabelText("资产类型")).toHaveValue("skill");
+  });
+
+  it("selects all visible sessions and clears them", async () => {
+    vi.mocked(sessionsApi.getEvolutionOverview).mockResolvedValueOnce({
+      enabled: true,
+      modelConfigured: true,
+      stats: {
+        sessions: 3,
+        atoms: 0,
+        scenes: 0,
+        skills: 0,
+        recommendations: 0,
+        pending: 0,
+        questions: 0,
+        persona: "",
+        updatedAt: undefined,
+      },
+      assets: [],
+    });
+    const sessions: SessionMeta[] = [1, 2, 3].map((n) => ({
+      providerId: "workbuddy",
+      sessionId: `s${n}`,
+      sourcePath: `/tmp/s${n}.jsonl`,
+      title: `会话${n}`,
+    }));
+    renderDialog(vi.fn(), sessions);
+    await waitFor(() => {
+      expect(screen.queryByText("正在读取本地记忆资产…")).toBeNull();
+    });
+
+    const counter = screen.getByText(/^\d+\/30$/);
+    expect(counter).toHaveTextContent("0/30");
+
+    fireEvent.click(screen.getByTestId("evolution-select-all"));
+    expect(counter).toHaveTextContent("3/30");
+
+    fireEvent.click(screen.getByTestId("evolution-clear-selection"));
+    expect(counter).toHaveTextContent("0/30");
   });
 
   it("exposes the close button even while sessions are being extracted", () => {

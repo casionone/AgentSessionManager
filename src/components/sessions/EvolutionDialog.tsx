@@ -456,9 +456,50 @@ export function EvolutionDialog({
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium">选择历史会话</span>
-                  <span className="text-xs text-muted-foreground">
-                    {selectedKeys.size}/30
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {selectedKeys.size}/30
+                    </span>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-6 px-1 text-[11px]"
+                      data-testid="evolution-select-all"
+                      onClick={() => {
+                        const next = new Set(selectedKeys);
+                        for (const session of visibleSessions) {
+                          if (next.size >= 30) break;
+                          next.add(getSessionKey(session));
+                        }
+                        setSelectedKeys(next);
+                        const remaining = visibleSessions.filter(
+                          (session) => !next.has(getSessionKey(session)),
+                        ).length;
+                        if (remaining > 0) {
+                          toast.info(
+                            `单批上限 30 条，已选中前 30 条，剩余 ${remaining} 条未选`,
+                          );
+                        }
+                      }}
+                      disabled={
+                        visibleSessions.length === 0 || selectedKeys.size >= 30
+                      }
+                    >
+                      全选
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-6 px-1 text-[11px]"
+                      data-testid="evolution-clear-selection"
+                      onClick={() => setSelectedKeys(new Set())}
+                      disabled={selectedKeys.size === 0}
+                    >
+                      清空
+                    </Button>
+                  </div>
                 </div>
                 <div className="relative">
                   <Search className="absolute left-2 top-2 size-3.5 text-muted-foreground" />
