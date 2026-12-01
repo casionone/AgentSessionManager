@@ -79,18 +79,22 @@ pub fn build_zip(entries: &[ArchiveEntry]) -> Result<Vec<u8>, String> {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .unix_permissions(0o644);
+        // 同名会话或不同原始路径经 normalize 后可能撞名；zip 拒绝重复条目，
+        // 这里做最后一道去重兜底，保证任何调用方都不会让整包导出失败。
+        let mut used = std::collections::HashSet::new();
 
         for entry in entries {
             let normalized = normalize_entry_path(&entry.path);
             if normalized.is_empty() {
                 return Err(format!("导出条目路径无效：{}", entry.path));
             }
+            let unique = unique_zip_path(&normalized, &mut used);
             writer
-                .start_file(normalized, options)
-                .map_err(|e| format!("创建 zip 条目 {} 失败：{e}", entry.path))?;
+                .start_file(&unique, options)
+                .map_err(|e| format!("创建 zip 条目 {} 失败：{e}", unique))?;
             writer
                 .write_all(entry.content.as_bytes())
-                .map_err(|e| format!("写入 zip 条目 {} 失败：{e}", entry.path))?;
+                .map_err(|e| format!("写入 zip 条目 {} 失败：{e}", unique))?;
         }
 
         writer
@@ -98,6 +102,27 @@ pub fn build_zip(entries: &[ArchiveEntry]) -> Result<Vec<u8>, String> {
             .map_err(|e| format!("完成 zip 写入失败：{e}"))?;
     }
     Ok(buffer.into_inner())
+}
+
+/// 为重复路径分配唯一名称：在扩展名前追加 `-2`、`-3`……，与前端导出逻辑一致。
+fn unique_zip_path(path: &str, used: &mut std::collections::HashSet<String>) -> String {
+    if used.insert(path.to_string()) {
+        return path.to_string();
+    }
+    let dot = path.rfind('.').unwrap_or(0);
+    let (base, ext) = if dot > 0 {
+        (&path[..dot], &path[dot..])
+    } else {
+        (path, "")
+    };
+    let mut suffix = 2;
+    loop {
+        let candidate = format!("{base}-{suffix}{ext}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
+    }
 }
 
 /// 清洗 zip 条目路径：统一分隔符、拒绝绝对路径与越界 `..`，返回相对路径；非法返回空串。
@@ -172,6 +197,32 @@ mod tests {
         let names: Vec<String> = archive.file_names().map(str::to_string).collect();
         assert!(names.contains(&"index.json".to_string()));
         assert!(names.contains(&"claude-code/proj/s1.md".to_string()));
+    }
+
+    #[test]
+    fn duplicate_titles_get_suffixed_instead_of_failing_the_whole_archive() {
+        // 两条同名会话 + 一条反斜杠写法（normalize 后同名）都必须各自保留。
+        let entries = vec![
+            ArchiveEntry {
+                path: "workbuddy/default/开源项目雷达.md".to_string(),
+                content: "第一份".to_string(),
+            },
+            ArchiveEntry {
+                path: "workbuddy/default/开源项目雷达.md".to_string(),
+                content: "第二份".to_string(),
+            },
+            ArchiveEntry {
+                path: "workbuddy\\default\\开源项目雷达.md".to_string(),
+                content: "第三份".to_string(),
+            },
+        ];
+        let bytes = build_zip(&entries).expect("同名条目应后缀化而不是让整包失败");
+        let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("open zip");
+        assert_eq!(archive.len(), 3);
+        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        assert!(names.contains(&"workbuddy/default/开源项目雷达.md".to_string()));
+        assert!(names.contains(&"workbuddy/default/开源项目雷达-2.md".to_string()));
+        assert!(names.contains(&"workbuddy/default/开源项目雷达-3.md".to_string()));
     }
 
     #[test]

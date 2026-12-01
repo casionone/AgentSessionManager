@@ -43,6 +43,29 @@ const sanitizeMdFilename = (meta: SessionMeta): string => {
   return `${title || meta.sessionId}.md`;
 };
 
+/**
+ * 为重复的条目路径分配唯一名称：在扩展名前追加 `-2`、`-3`……
+ * 同名会话（例如标题相同的两次运行）或标题截断后撞名都必须避开，
+ * 否则 zip 写入会因 Duplicate filename 直接失败。
+ */
+export const uniqueEntryPath = (path: string, used: Set<string>): string => {
+  if (!used.has(path)) {
+    used.add(path);
+    return path;
+  }
+  const dot = path.lastIndexOf(".");
+  const base = dot > 0 ? path.slice(0, dot) : path;
+  const ext = dot > 0 ? path.slice(dot) : "";
+  let suffix = 2;
+  let candidate = `${base}-${suffix}${ext}`;
+  while (used.has(candidate)) {
+    suffix += 1;
+    candidate = `${base}-${suffix}${ext}`;
+  }
+  used.add(candidate);
+  return candidate;
+};
+
 /** 把单条会话渲染为一个 zip 条目。失败返回 `null`（跳过该会话，不中断整体）。 */
 const sessionToEntry = async (
   meta: SessionMeta,
@@ -93,6 +116,7 @@ export const buildExportAllEntries = async (
   onProgress?: (done: number, total: number) => void,
 ): Promise<ExportAllResult> => {
   const entries: ArchiveEntry[] = [];
+  const usedPaths = new Set<string>();
   let skipped = 0;
   let done = 0;
 
@@ -100,7 +124,8 @@ export const buildExportAllEntries = async (
     const entry = await sessionToEntry(meta, deps);
     done += 1;
     if (entry) {
-      entries.push(entry);
+      // 同名会话会造成 zip 重复条目，落盘前统一去重。
+      entries.push({ ...entry, path: uniqueEntryPath(entry.path, usedPaths) });
     } else {
       skipped += 1;
     }
