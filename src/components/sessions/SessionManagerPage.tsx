@@ -1001,75 +1001,91 @@ export function SessionManagerPage({ appId }: { appId: string }) {
    * 同一个提示上。逐条调用可以在每条完成后刷新 toast，并让用户在某条失败时
    * 立即看到原因。单条调用复用同一份模型配置，语义与批量接口一致。
    */
-  const handleBatchTag = useCallback(async () => {
-    if (batchTagging || selectedSessions.length === 0) return;
-    setBatchTagging(true);
-    const total = selectedSessions.length;
-    const toastId = toast.loading(
-      t("sessionManager.batchTagProgress", {
-        defaultValue: "正在打标 {{done}}/{{total}}",
-        done: 0,
-        total,
-      }),
-    );
-    let succeeded = 0;
-    let firstError: string | undefined;
-    try {
-      for (let i = 0; i < selectedSessions.length; i += 1) {
-        let error: string | undefined;
-        try {
-          const outcome = await sessionsApi.tagSession(selectedSessions[i]);
-          error = outcome.error;
-        } catch (e) {
-          error = extractErrorMessage(e);
-        }
-        if (error) {
-          firstError ??= error;
-        } else {
-          succeeded += 1;
-        }
-        toast.loading(
-          t("sessionManager.batchTagProgress", {
-            defaultValue: "正在打标 {{done}}/{{total}}",
-            done: i + 1,
-            total,
-          }),
-          { id: toastId },
-        );
-      }
-
-      const failed = total - succeeded;
-      if (failed === 0) {
-        toast.success(
-          t("sessionManager.batchTagDone", {
-            defaultValue: "已完成 {{count}} 条会话的打标",
-            count: succeeded,
-          }),
-          { id: toastId },
-        );
-      } else {
-        toast.error(
-          t("sessionManager.batchTagPartial", {
-            defaultValue: "成功 {{ok}} 条，失败 {{bad}} 条：{{error}}",
-            ok: succeeded,
-            bad: failed,
-            error: firstError ?? "未知错误",
-          }),
-          { id: toastId, duration: 12_000 },
-        );
-      }
-    } catch (error) {
-      toast.error(
-        t("sessionManager.tagFailed", {
-          defaultValue: "打标失败：{{error}}",
-          error: extractErrorMessage(error),
+  /** 对给定会话逐条打标：实时进度 + 单条失败隔离。 */
+  const runBatchTag = useCallback(
+    async (targets: SessionMeta[]) => {
+      if (batchTagging || targets.length === 0) return;
+      setBatchTagging(true);
+      const total = targets.length;
+      const toastId = toast.loading(
+        t("sessionManager.batchTagProgress", {
+          defaultValue: "正在打标 {{done}}/{{total}}",
+          done: 0,
+          total,
         }),
-        { id: toastId },
       );
-    } finally {
-      setBatchTagging(false);
-    }
-  }, [batchTagging, selectedSessions, t]);
+      let succeeded = 0;
+      let firstError: string | undefined;
+      try {
+        for (let i = 0; i < targets.length; i += 1) {
+          let error: string | undefined;
+          try {
+            const outcome = await sessionsApi.tagSession(targets[i]);
+            error = outcome.error;
+          } catch (e) {
+            error = extractErrorMessage(e);
+          }
+          if (error) {
+            firstError ??= error;
+          } else {
+            succeeded += 1;
+          }
+          toast.loading(
+            t("sessionManager.batchTagProgress", {
+              defaultValue: "正在打标 {{done}}/{{total}}",
+              done: i + 1,
+              total,
+            }),
+            { id: toastId },
+          );
+        }
+
+        const failed = total - succeeded;
+        if (failed === 0) {
+          toast.success(
+            t("sessionManager.batchTagDone", {
+              defaultValue: "已完成 {{count}} 条会话的打标",
+              count: succeeded,
+            }),
+            { id: toastId },
+          );
+        } else {
+          toast.error(
+            t("sessionManager.batchTagPartial", {
+              defaultValue: "成功 {{ok}} 条，失败 {{bad}} 条：{{error}}",
+              ok: succeeded,
+              bad: failed,
+              error: firstError ?? "未知错误",
+            }),
+            { id: toastId, duration: 12_000 },
+          );
+        }
+      } catch (error) {
+        toast.error(
+          t("sessionManager.tagFailed", {
+            defaultValue: "打标失败：{{error}}",
+            error: extractErrorMessage(error),
+          }),
+          { id: toastId },
+        );
+      } finally {
+        setBatchTagging(false);
+      }
+    },
+    [batchTagging, t],
+  );
+
+  /** 对当前多选会话打标（从多选状态栏触发）。 */
+  const handleBatchTag = useCallback(() => {
+    return runBatchTag(selectedSessions);
+  }, [runBatchTag, selectedSessions]);
+
+  /** 一键批量打标：作用于当前筛选结果，经确认弹窗后执行。 */
+  const [batchTagAllOpen, setBatchTagAllOpen] = useState(false);
+  const handleBatchTagAllConfirm = useCallback(() => {
+    setBatchTagAllOpen(false);
+    return runBatchTag(deletableFilteredSessions);
+  }, [runBatchTag, deletableFilteredSessions]);
 
   const providerCount = useMemo(
     () => new Set(sessions.map((session) => session.providerId)).size,
@@ -1501,6 +1517,7 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                 onOpenCustomSources={() => setCustomSourcesOpen(true)}
                 onExportAll={() => void handleExportAll()}
                 isExportingAll={isExportingAll}
+                onBatchTagAll={() => setBatchTagAllOpen(true)}
                 customProviderIds={customProviderIds}
                 deletableFilteredSessions={deletableFilteredSessions}
                 selectedDeletableSessions={selectedDeletableSessions}
@@ -1613,6 +1630,26 @@ export function SessionManagerPage({ appId }: { appId: string }) {
           variant="destructive"
           onConfirm={() => void deletion.handleDeleteConfirm()}
           onCancel={deletion.closeDeleteDialog}
+        />
+
+        <ConfirmDialog
+          isOpen={batchTagAllOpen}
+          pending={batchTagging}
+          title={t("sessionManager.batchTagAllTitle", {
+            defaultValue: "一键批量打标？",
+          })}
+          message={t("sessionManager.batchTagAllMessage", {
+            defaultValue:
+              "将为当前筛选的 {{count}} 条会话逐条调用模型生成语义标签，可能耗时较长并产生模型调用费用。已有标签的会话会被重新打标。",
+            count: deletableFilteredSessions.length,
+          })}
+          confirmText={t("sessionManager.batchTagAllConfirm", {
+            defaultValue: "开始打标",
+          })}
+          cancelText={t("common.cancel", { defaultValue: "取消" })}
+          variant="info"
+          onConfirm={() => void handleBatchTagAllConfirm()}
+          onCancel={() => setBatchTagAllOpen(false)}
         />
 
         <CustomSourceDialog

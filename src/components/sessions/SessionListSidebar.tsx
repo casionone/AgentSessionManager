@@ -90,6 +90,7 @@ interface SessionListSidebarProps {
   onOpenCustomSources: () => void;
   onExportAll?: () => void;
   isExportingAll?: boolean;
+  onBatchTagAll?: () => void;
   customProviderIds: string[];
   deletableFilteredSessions: SessionMeta[];
   selectedDeletableSessions: SessionMeta[];
@@ -159,6 +160,7 @@ export function SessionListSidebar({
   onOpenCustomSources,
   onExportAll,
   isExportingAll = false,
+  onBatchTagAll,
   customProviderIds,
   deletableFilteredSessions,
   selectedDeletableSessions,
@@ -585,6 +587,34 @@ export function SessionListSidebar({
                 : t("sessionManager.exportAll", {
                     defaultValue: "导出全部会话为压缩包",
                   })}
+            </TooltipContent>
+          </Tooltip>
+        )}
+        {onBatchTagAll && deletableFilteredSessions.length > 0 && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="asm-list-tool-button"
+                aria-label={t("sessionManager.batchTagAll", {
+                  defaultValue: "一键批量打标当前会话",
+                })}
+                data-testid="batch-tag-all"
+                onClick={onBatchTagAll}
+                disabled={isBatchTagging}
+              >
+                <Sparkles
+                  className={`size-3.5 ${isBatchTagging ? "animate-spin" : ""}`}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("sessionManager.batchTagAllTooltip", {
+                defaultValue: "为当前筛选的 {{count}} 条会话批量打标",
+                count: deletableFilteredSessions.length,
+              })}
             </TooltipContent>
           </Tooltip>
         )}
