@@ -1102,6 +1102,9 @@ fn process_matches(executable: &str, provider: &str) -> bool {
             matches_alias(name, &["codebuddy", "codebuddy-cli"]) || name.starts_with("codebuddy-")
         }
         "kimi" => matches_alias(name, &["kimi", "kimi-cli"]),
+        "halo" => matches_alias(name, &["halo", "halo-app", "halo-desktop"]),
+        "weworker" => matches_alias(name, &["weworker", "we-worker", "weworker-desktop"]),
+        "astrbot" => matches_alias(name, &["astrbot", "astr-bot", "astrbot-desktop"]),
         "openclaw" => {
             matches_alias(name, &["openclaw", "openclaw-gateway"]) || name.starts_with("openclaw-")
         }

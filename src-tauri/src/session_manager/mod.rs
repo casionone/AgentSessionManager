@@ -691,16 +691,22 @@ fn plan_entry_skips_preflight(item: &SessionMeta) -> Result<bool, String> {
 }
 
 fn preflight_deletion(plan: &[SessionMeta]) -> Result<(), String> {
-    // Halo 的会话文件位于用户 space 目录内，WeWorker / AstrBot 的会话位于共享数据库。
-    // 这些 provider 是只读接入，删除必须显式拒绝，避免误删项目目录或数据库。
-    if let Some(item) = plan
+    // WeWorker / AstrBot 的 source_path 是 SQLite 引用而非文件路径，先确认归属，
+    // 再由各自 provider 的 delete_session 做数据库级校验。
+    for item in plan
         .iter()
-        .find(|item| matches!(item.provider_id.as_str(), "halo" | "weworker" | "astrbot"))
+        .filter(|item| matches!(item.provider_id.as_str(), "weworker" | "astrbot"))
     {
-        return Err(format!(
-            "{} 会话目前仅支持浏览与检索，暂不支持在此删除，请在原工具中清理",
-            item.provider_id
-        ));
+        let source_path = item.source_path.as_deref().ok_or("缺少会话源引用")?;
+        checked_sqlite_source(&item.provider_id, source_path)?;
+    }
+    // Halo 是文件型，校验绝对路径与语法；实际归属/符号链接校验在 halo::delete_session。
+    for item in plan
+        .iter()
+        .filter(|item| item.provider_id == "halo")
+    {
+        let source_path = item.source_path.as_deref().ok_or("缺少会话路径")?;
+        validate_lexical_source_path(Path::new(source_path), &provider_roots("halo")?)?;
     }
     // 自定义源默认只读；只有 descriptor 显式标记为 writable 才进入路径校验。
     for item in plan.iter().filter(|item| {
@@ -1000,6 +1006,15 @@ fn delete_session_record(
     } else if provider_id == "workbuddy" && source_path.starts_with("sqlite-workbuddy:") {
         provider_roots("workbuddy")?;
         workbuddy::delete_session_sqlite(session_id, source_path)?
+    } else if provider_id == "weworker" && source_path.starts_with("sqlite-weworker:") {
+        provider_roots("weworker")?;
+        weworker::delete_session(source_path, session_id)?
+    } else if provider_id == "astrbot" && source_path.starts_with("sqlite-astrbot:") {
+        provider_roots("astrbot")?;
+        astrbot::delete_session(source_path, session_id)?
+    } else if provider_id == "halo" {
+        provider_roots("halo")?;
+        halo::delete_session(source_path, session_id)?
     } else if let Some(source) = providers::custom::find_source(provider_id) {
         providers::custom::delete_session(&source, session_id, source_path)?
     } else {

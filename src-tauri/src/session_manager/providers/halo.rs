@@ -1,4 +1,4 @@
-//! Halo 会话解析器（只读接入）。
+//! Halo 会话解析器（浏览 + 显式删除）。
 //!
 //! Halo 把每个空间（space）作为一个项目，会话存放在：
 //! - `{space.path}/.halo/conversations/{id}.json`（普通空间）
@@ -8,7 +8,8 @@
 //!
 //! 空间注册表是 `{haloDir}/spaces-index.json`，`haloDir` 支持 `HALO_DATA_DIR` 覆盖。
 //!
-//! 本解析器只读，不修改 Halo 的任何文件；接入不提供删除能力。
+//! 浏览只读；删除仅限显式调用 `delete_session`，只删会话 JSON 与 thoughts 旁车并同步索引，
+//! 绝不删除 space 目录本身。
 
 use std::collections::HashMap;
 use std::fs;
@@ -447,10 +448,221 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(parsed)
 }
 
+/// 删除 Halo 会话：只移除会话 JSON 与同名 thoughts 旁车，并同步 conversations/index.json。
+///
+/// 安全边界（务必保持）：
+/// - 会话文件必须落在某个已注册 space 的 conversations 目录的正下层级；
+/// - 拒绝符号链接与 `..` 穿越；绝不删除 space 目录、`index.json` 本身或 meta；
+/// - session_id 必须是安全 id，且与源文件名一致，避免跨会话误删。
+pub fn delete_session(source_path: &str, session_id: &str) -> Result<bool, String> {
+    if !is_safe_session_id(session_id) {
+        return Err(format!("Halo 会话 ID 非法：{session_id}"));
+    }
+    let path = std::path::Path::new(source_path);
+    if !path.is_absolute() {
+        return Err(format!("Halo 会话路径必须为绝对路径：{source_path}"));
+    }
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(format!("Halo 会话路径包含上级穿越：{source_path}"));
+    }
+    if path.file_stem().and_then(|v| v.to_str()) != Some(session_id)
+        || path.extension().and_then(|v| v.to_str()) != Some("json")
+    {
+        return Err(format!("Halo 会话 ID 与源文件不匹配：{source_path}"));
+    }
+    if path.file_name().and_then(|v| v.to_str()) == Some("index.json") {
+        return Err("Halo 索引文件不允许删除".to_string());
+    }
+
+    // 拒绝源文件/父目录为符号链接，避免删除被重定向到 conversations 之外。
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if super::utils::is_reparse_or_symlink(&meta) {
+            return Err(format!("Halo 会话路径为符号链接，拒绝删除：{source_path}"));
+        }
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Halo 会话路径缺少父目录：{source_path}"))?;
+
+    // 归属校验：父目录必须正好等于某个 space 的 conversations 目录。
+    let spaces = load_spaces();
+    let owned = spaces.values().any(|(_, space_path, is_temp)| {
+        conversations_dir(space_path, *is_temp) == parent
+    });
+    if !owned {
+        return Err(format!(
+            "Halo 会话路径不在已注册的 conversations 目录内，拒绝删除：{source_path}"
+        ));
+    }
+
+    let thoughts_path = PathBuf::from(format!(
+        "{}.thoughts.json",
+        path.with_extension("").display()
+    ));
+
+    let mut removed = false;
+    for target in [path.to_path_buf(), thoughts_path] {
+        match fs::symlink_metadata(&target) {
+            Ok(meta) if super::utils::is_reparse_or_symlink(&meta) => {
+                return Err(format!("Halo 旁车为符号链接，拒绝删除：{}", target.display()));
+            }
+            Ok(_) => {
+                fs::remove_file(&target).map_err(|error| {
+                    format!("删除 Halo 会话文件失败 {}：{error}", target.display())
+                })?;
+                removed = true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "检查 Halo 会话文件失败 {}：{error}",
+                    target.display()
+                ));
+            }
+        }
+    }
+
+    // 同步 index.json：删除对应 conversation 条目。索引缺失视为已同步；
+    // 解析/写入失败会在主文件已删后明确报错，提示用户索引需要手动修复。
+    let index_path = parent.join("index.json");
+    if let Err(error) = remove_from_index(&index_path, session_id) {
+        return Err(format!("会话已删除，但同步 Halo 索引失败：{error}"));
+    }
+    Ok(removed)
+}
+
+fn remove_from_index(index_path: &std::path::Path, session_id: &str) -> Result<(), String> {
+    let Ok(bytes) = fs::read(index_path) else {
+        return Ok(());
+    };
+    let mut value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Halo 索引解析失败：{error}"))?;
+    let changed = if let Some(items) = value.get_mut("conversations").and_then(Value::as_array_mut) {
+        let before = items.len();
+        items.retain(|item| item.get("id").and_then(Value::as_str) != Some(session_id));
+        items.len() != before
+    } else {
+        false
+    };
+    if !changed {
+        return Ok(());
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "updatedAt".to_string(),
+            Value::String(chrono::Utc::now().to_rfc3339()),
+        );
+    }
+    let mut json = serde_json::to_string_pretty(&value)
+        .map_err(|error| format!("Halo 索引序列化失败：{error}"))?;
+    json.push('\n');
+    fs::write(index_path, json)
+        .map_err(|error| format!("写入 Halo 索引失败：{error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use tempfile::tempdir;
+
+    static HALO_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    #[allow(deprecated)]
+    fn delete_session_removes_files_and_syncs_index() {
+        let _guard = HALO_ENV_LOCK.lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let original = std::env::var_os("HALO_DATA_DIR");
+        std::env::set_var("HALO_DATA_DIR", temp.path());
+
+        let space = temp.path().join("spaces").join("space-1");
+        let dir = conversations_dir(&space, false);
+        std::fs::create_dir_all(&dir).expect("create conversations dir");
+        let session_id = "session-del-1";
+        let session_file = dir.join(format!("{session_id}.json"));
+        let thoughts_file = dir.join(format!("{session_id}.thoughts.json"));
+        let index_file = dir.join("index.json");
+        std::fs::write(&session_file, "{}").expect("write session");
+        std::fs::write(&thoughts_file, "{}").expect("write thoughts");
+        std::fs::write(
+            &index_file,
+            json!({
+                "version": 1,
+                "conversations": [
+                    { "id": session_id, "title": "t" },
+                    { "id": "keep", "title": "k" }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("write index");
+        std::fs::write(
+            temp.path().join("spaces-index.json"),
+            json!({
+                "version": 3,
+                "spaces": { "space-1": { "path": space.to_string_lossy(), "name": "s" } }
+            })
+            .to_string(),
+        )
+        .expect("write spaces index");
+
+        let deleted = delete_session(session_file.to_str().unwrap(), session_id)
+            .expect("delete session");
+        assert!(deleted);
+        assert!(!session_file.exists());
+        assert!(!thoughts_file.exists());
+        let index: Value =
+            serde_json::from_slice(&std::fs::read(&index_file).expect("read index")).unwrap();
+        let ids: Vec<_> = index["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["keep"]);
+
+        match original {
+            Some(value) => std::env::set_var("HALO_DATA_DIR", value),
+            None => std::env::remove_var("HALO_DATA_DIR"),
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn delete_session_rejects_outside_conversations_dir() {
+        let _guard = HALO_ENV_LOCK.lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let original = std::env::var_os("HALO_DATA_DIR");
+        std::env::set_var("HALO_DATA_DIR", temp.path());
+
+        let space = temp.path().join("spaces").join("space-1");
+        std::fs::create_dir_all(&space).expect("create space dir");
+        // 会话文件放在 space 根目录而非 conversations 子目录，必须拒绝。
+        let rogue = space.join("session-del-2.json");
+        std::fs::write(&rogue, "{}").expect("write rogue session");
+        std::fs::write(
+            temp.path().join("spaces-index.json"),
+            json!({
+                "version": 3,
+                "spaces": { "space-1": { "path": space.to_string_lossy(), "name": "s" } }
+            })
+            .to_string(),
+        )
+        .expect("write spaces index");
+
+        let result = delete_session(rogue.to_str().unwrap(), "session-del-2");
+        assert!(result.is_err(), "越界路径必须被拒绝");
+        assert!(rogue.exists(), "被拒绝时源文件必须保留");
+
+        match original {
+            Some(value) => std::env::set_var("HALO_DATA_DIR", value),
+            None => std::env::remove_var("HALO_DATA_DIR"),
+        }
+    }
 
     #[test]
     fn conversation_dir_rules() {

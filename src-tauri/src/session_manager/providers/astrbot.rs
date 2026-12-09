@@ -1,4 +1,4 @@
-//! AstrBot 会话解析器（只读接入）。
+//! AstrBot 会话解析器（浏览 + 受限删除）。
 //!
 //! AstrBot 把会话存放在 `<root>/data/data_v4.db`（标准 SQLite，WAL 模式）：
 //! - 旧版（v4 早期，本机常见）：`conversations` 单表，`content` 是 JSON 数组，
@@ -14,7 +14,7 @@
 //! tool_calls 为 OpenAI 风格 `{ id, function: { name, arguments } }`。
 //! 解析时剔除 `<system-reminder>` 注入片段。
 //!
-//! 解析器只读打开数据库，不写回任何 AstrBot 数据；本接入不提供删除能力。
+//! 浏览时只读打开数据库；删除仅限旧版单表 schema，新版事件表明确拒绝，见 `delete_session`。
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -576,10 +576,156 @@ pub fn load_messages(source: &str) -> Result<Vec<SessionMessage>, String> {
     }
 }
 
+/// 删除 AstrBot 会话。
+///
+/// 安全边界：
+/// - 只支持旧版单表 schema（`conversations`）。新版追加式事件表
+///   （`conversations_v3` + `conversation_events`）删除语义未定义，**显式拒绝**，
+///   避免在事件链里留下不一致状态；
+/// - 会话引用必须是 `sqlite-astrbot:<id>` 且 id 合法；
+/// - 数据库路径必须落在 AstrBot data root 内（checked_storage_child 校验符号链接）；
+/// - 事务用 Immediate 锁定，删前确认目标存在。
+pub fn delete_session(source: &str, session_id: &str) -> Result<bool, String> {
+    let (db_path, id) = validate_sqlite_source_for_content(source)?;
+    if id != session_id {
+        return Err("AstrBot 会话 ID 与源引用不匹配".to_string());
+    }
+    let roots = crate::session_paths::astrbot_data_dirs();
+    let checked_db = roots
+        .iter()
+        .find_map(|root| super::utils::checked_storage_child(root, &db_path).ok())
+        .ok_or_else(|| format!("AstrBot 数据库路径不在允许的 data root 内：{}", db_path.display()))?;
+
+    let mut connection = Connection::open(&checked_db)
+        .map_err(|error| format!("打开 AstrBot 数据库失败：{error}"))?;
+    connection
+        .busy_timeout(Duration::from_secs(3))
+        .map_err(|error| format!("配置 AstrBot 超时失败：{error}"))?;
+
+    match detect_schema(&connection)? {
+        Schema::Events => Err(
+            "当前 AstrBot 使用追加式事件表（conversations_v3 + conversation_events），删除语义未定义；请在 AstrBot 工具内清理该会话"
+                .to_string(),
+        ),
+        Schema::Legacy => {
+            let transaction = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| format!("启动 AstrBot 删除事务失败：{error}"))?;
+            let changed = transaction
+                .execute(
+                    "DELETE FROM conversations WHERE conversation_id = ?1",
+                    [&id],
+                )
+                .map_err(|error| format!("删除 AstrBot 会话失败：{error}"))?;
+            transaction
+                .commit()
+                .map_err(|error| format!("提交 AstrBot 删除失败：{error}"))?;
+            Ok(changed > 0)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use tempfile::tempdir;
+
+    static ASTRBOT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn setup_root(temp: &std::path::Path) -> PathBuf {
+        let root = temp.join("astrbot");
+        std::fs::create_dir_all(root.join("data")).expect("create data dir");
+        root
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn delete_session_removes_legacy_conversation() {
+        let _guard = ASTRBOT_ENV_LOCK.lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let root = setup_root(temp.path());
+        let original = std::env::var_os("ASTRBOT_ROOT");
+        std::env::set_var("ASTRBOT_ROOT", &root);
+
+        let db_path = root.join("data").join(DB_FILENAME);
+        let connection = Connection::open(&db_path).expect("open db");
+        connection
+            .execute_batch(
+                "CREATE TABLE conversations (conversation_id TEXT UNIQUE NOT NULL, \
+                 platform_id TEXT NOT NULL, user_id TEXT NOT NULL, content JSON, \
+                 title TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, \
+                 token_usage INTEGER NOT NULL, PRIMARY KEY (conversation_id)); \
+                 CREATE TABLE conversation_events (id TEXT); \
+                 CREATE TABLE conversations_v3 (id TEXT);",
+            )
+            .expect("create schema");
+        connection
+            .execute(
+                "INSERT INTO conversations (conversation_id, platform_id, user_id, created_at, updated_at, token_usage) \
+                 VALUES ('conv-1', 'p', 'u', '2026-01-01', '2026-01-01', 0)",
+                [],
+            )
+            .expect("insert conversation");
+        drop(connection);
+
+        // 事件表 schema 必须被明确拒绝，即使目标会话在旧表里存在。
+        let rejected = delete_session("sqlite-astrbot:conv-1", "conv-1");
+        assert!(rejected.is_err(), "事件表 schema 必须拒绝删除");
+        let check = Connection::open(&db_path).expect("reopen");
+        let count: i64 = check
+            .query_row("SELECT COUNT(*) FROM conversations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "被拒绝时不能删数据");
+        drop(check);
+
+        match original {
+            Some(value) => std::env::set_var("ASTRBOT_ROOT", value),
+            None => std::env::remove_var("ASTRBOT_ROOT"),
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn delete_session_legacy_succeeds() {
+        let _guard = ASTRBOT_ENV_LOCK.lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let root = setup_root(temp.path());
+        let original = std::env::var_os("ASTRBOT_ROOT");
+        std::env::set_var("ASTRBOT_ROOT", &root);
+
+        let db_path = root.join("data").join(DB_FILENAME);
+        let connection = Connection::open(&db_path).expect("open db");
+        connection
+            .execute_batch(
+                "CREATE TABLE conversations (conversation_id TEXT UNIQUE NOT NULL, \
+                 platform_id TEXT NOT NULL, user_id TEXT NOT NULL, content JSON, \
+                 title TEXT, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, \
+                 token_usage INTEGER NOT NULL, PRIMARY KEY (conversation_id));",
+            )
+            .expect("create schema");
+        connection
+            .execute(
+                "INSERT INTO conversations (conversation_id, platform_id, user_id, created_at, updated_at, token_usage) \
+                 VALUES ('conv-2', 'p', 'u', '2026-01-01', '2026-01-01', 0)",
+                [],
+            )
+            .expect("insert conversation");
+        drop(connection);
+
+        let deleted = delete_session("sqlite-astrbot:conv-2", "conv-2").expect("delete");
+        assert!(deleted);
+        let check = Connection::open(&db_path).expect("reopen");
+        let count: i64 = check
+            .query_row("SELECT COUNT(*) FROM conversations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+
+        match original {
+            Some(value) => std::env::set_var("ASTRBOT_ROOT", value),
+            None => std::env::remove_var("ASTRBOT_ROOT"),
+        }
+    }
 
     #[test]
     fn source_reference_roundtrip() {

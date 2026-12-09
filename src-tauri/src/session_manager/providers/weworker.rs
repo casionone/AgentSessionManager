@@ -1,4 +1,4 @@
-//! WeWorker 会话解析器（只读接入）。
+//! WeWorker 会话解析器（浏览 + 显式删除）。
 //!
 //! WeWorker 把会话存放在 `~/.weworker/works.db`（标准 SQLite）：
 //! - `works(id, title, project_id, workspace_directory, created_at, updated_at)`
@@ -8,7 +8,7 @@
 //!
 //! 归档状态在 `~/.weworker/archived-works.json` 的 `ids` 数组。
 //!
-//! 解析器只读打开数据库，不写回任何 WeWorker 数据；本接入不提供删除能力。
+//! 浏览时只读打开数据库；删除仅限显式调用 `delete_session`，事务内删 works/messages。
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -406,10 +406,158 @@ pub fn load_messages(source: &str) -> Result<Vec<SessionMessage>, String> {
     Ok(messages)
 }
 
+/// 删除 WeWorker 会话：在一个 Immediate 事务里删除 `messages` 与 `works` 记录，
+/// 并从归档清单移除该 work id。
+///
+/// 安全边界：会话引用必须是 `sqlite-weworker:<id>` 且 id 合法；数据库路径必须
+/// 落在 WeWorker home 内；sql 参数化绑定，无字符串拼接。
+pub fn delete_session(source: &str, session_id: &str) -> Result<bool, String> {
+    let (db_path, work_id) = validate_sqlite_source_for_content(source)?;
+    if work_id != session_id {
+        return Err("WeWorker 会话 ID 与源引用不匹配".to_string());
+    }
+    let home = crate::session_paths::weworker_home();
+    let checked_db = super::utils::checked_storage_child(&home, &db_path)?;
+
+    let mut connection = Connection::open(&checked_db)
+        .map_err(|error| format!("打开 WeWorker 数据库失败：{error}"))?;
+    connection
+        .busy_timeout(Duration::from_secs(3))
+        .map_err(|error| format!("配置 WeWorker 超时失败：{error}"))?;
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .map_err(|error| format!("启用 WeWorker 外键失败：{error}"))?;
+
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| format!("启动 WeWorker 删除事务失败：{error}"))?;
+
+    // 先删子表，兼容未开启外键级联的旧库。
+    let deleted_messages = transaction
+        .execute("DELETE FROM messages WHERE work_id = ?1", [&work_id])
+        .map_err(|error| format!("删除 WeWorker messages 失败：{error}"))?;
+    let deleted_works = transaction
+        .execute("DELETE FROM works WHERE id = ?1", [&work_id])
+        .map_err(|error| format!("删除 WeWorker works 失败：{error}"))?;
+    transaction
+        .commit()
+        .map_err(|error| format!("提交 WeWorker 删除失败：{error}"))?;
+
+    let removed = deleted_works > 0 || deleted_messages > 0;
+    if removed {
+        remove_from_archive(&work_id)?;
+    }
+    Ok(removed)
+}
+
+fn remove_from_archive(work_id: &str) -> Result<(), String> {
+    let path = archive_path();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(());
+    };
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+        return Err("WeWorker 归档清单损坏，拒绝继续".to_string());
+    };
+    let changed = if let Some(ids) = value.get_mut("ids").and_then(Value::as_array_mut) {
+        let before = ids.len();
+        ids.retain(|id| id.as_str() != Some(work_id));
+        ids.len() != before
+    } else {
+        false
+    };
+    if changed {
+        let mut json = serde_json::to_string_pretty(&value)
+            .map_err(|error| format!("序列化 WeWorker 归档清单失败：{error}"))?;
+        json.push('\n');
+        std::fs::write(&path, json)
+            .map_err(|error| format!("写入 WeWorker 归档清单失败：{error}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use tempfile::tempdir;
+
+    static WEWORKER_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn create_schema(connection: &Connection) {
+        connection
+            .execute_batch(
+                "CREATE TABLE works (id TEXT PRIMARY KEY, title TEXT, project_id TEXT, \
+                 workspace_directory TEXT, created_at TEXT, updated_at TEXT); \
+                 CREATE TABLE messages (id TEXT PRIMARY KEY, work_id TEXT, role TEXT, \
+                 content TEXT, created_at TEXT);",
+            )
+            .expect("create schema");
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn delete_session_removes_work_and_messages() {
+        let _guard = WEWORKER_ENV_LOCK.lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let original = std::env::var_os("WEWORKER_HOME");
+        std::env::set_var("WEWORKER_HOME", temp.path());
+
+        let db_path = database_path();
+        let connection = Connection::open(&db_path).expect("open db");
+        create_schema(&connection);
+        connection
+            .execute(
+                "INSERT INTO works (id, title) VALUES ('work-1', 't')",
+                [],
+            )
+            .expect("insert work");
+        connection
+            .execute(
+                "INSERT INTO messages (id, work_id, role, content) VALUES ('m1', 'work-1', 'user', '[]')",
+                [],
+            )
+            .expect("insert message");
+        drop(connection);
+
+        let deleted = delete_session("sqlite-weworker:work-1", "work-1").expect("delete");
+        assert!(deleted);
+        let check = Connection::open(&db_path).expect("reopen db");
+        let works: i64 = check
+            .query_row("SELECT COUNT(*) FROM works", [], |row| row.get(0))
+            .unwrap();
+        let messages: i64 = check
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(works, 0);
+        assert_eq!(messages, 0);
+
+        match original {
+            Some(value) => std::env::set_var("WEWORKER_HOME", value),
+            None => std::env::remove_var("WEWORKER_HOME"),
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn delete_session_rejects_mismatched_id() {
+        let _guard = WEWORKER_ENV_LOCK.lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let original = std::env::var_os("WEWORKER_HOME");
+        std::env::set_var("WEWORKER_HOME", temp.path());
+
+        let db_path = database_path();
+        let connection = Connection::open(&db_path).expect("open db");
+        create_schema(&connection);
+        drop(connection);
+
+        let result = delete_session("sqlite-weworker:work-1", "work-2");
+        assert!(result.is_err(), "ID 不匹配必须拒绝");
+
+        match original {
+            Some(value) => std::env::set_var("WEWORKER_HOME", value),
+            None => std::env::remove_var("WEWORKER_HOME"),
+        }
+    }
 
     #[test]
     fn source_reference_roundtrip() {
