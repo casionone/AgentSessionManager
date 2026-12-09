@@ -489,9 +489,9 @@ pub fn delete_session(source_path: &str, session_id: &str) -> Result<bool, Strin
 
     // 归属校验：父目录必须正好等于某个 space 的 conversations 目录。
     let spaces = load_spaces();
-    let owned = spaces.values().any(|(_, space_path, is_temp)| {
-        conversations_dir(space_path, *is_temp) == parent
-    });
+    let owned = spaces
+        .values()
+        .any(|(_, space_path, is_temp)| conversations_dir(space_path, *is_temp) == parent);
     if !owned {
         return Err(format!(
             "Halo 会话路径不在已注册的 conversations 目录内，拒绝删除：{source_path}"
@@ -507,7 +507,10 @@ pub fn delete_session(source_path: &str, session_id: &str) -> Result<bool, Strin
     for target in [path.to_path_buf(), thoughts_path] {
         match fs::symlink_metadata(&target) {
             Ok(meta) if super::utils::is_reparse_or_symlink(&meta) => {
-                return Err(format!("Halo 旁车为符号链接，拒绝删除：{}", target.display()));
+                return Err(format!(
+                    "Halo 旁车为符号链接，拒绝删除：{}",
+                    target.display()
+                ));
             }
             Ok(_) => {
                 fs::remove_file(&target).map_err(|error| {
@@ -538,9 +541,10 @@ fn remove_from_index(index_path: &std::path::Path, session_id: &str) -> Result<(
     let Ok(bytes) = fs::read(index_path) else {
         return Ok(());
     };
-    let mut value: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Halo 索引解析失败：{error}"))?;
-    let changed = if let Some(items) = value.get_mut("conversations").and_then(Value::as_array_mut) {
+    let mut value: Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("Halo 索引解析失败：{error}"))?;
+    let changed = if let Some(items) = value.get_mut("conversations").and_then(Value::as_array_mut)
+    {
         let before = items.len();
         items.retain(|item| item.get("id").and_then(Value::as_str) != Some(session_id));
         items.len() != before
@@ -559,8 +563,7 @@ fn remove_from_index(index_path: &std::path::Path, session_id: &str) -> Result<(
     let mut json = serde_json::to_string_pretty(&value)
         .map_err(|error| format!("Halo 索引序列化失败：{error}"))?;
     json.push('\n');
-    fs::write(index_path, json)
-        .map_err(|error| format!("写入 Halo 索引失败：{error}"))
+    fs::write(index_path, json).map_err(|error| format!("写入 Halo 索引失败：{error}"))
 }
 
 #[cfg(test)]
@@ -610,8 +613,8 @@ mod tests {
         )
         .expect("write spaces index");
 
-        let deleted = delete_session(session_file.to_str().unwrap(), session_id)
-            .expect("delete session");
+        let deleted =
+            delete_session(session_file.to_str().unwrap(), session_id).expect("delete session");
         assert!(deleted);
         assert!(!session_file.exists());
         assert!(!thoughts_file.exists());

@@ -1,6 +1,8 @@
 import packageMetadata from "../../package.json";
 
 export const APP_VERSION = packageMetadata.version;
+// 对外展示版本（beta 徽标）；APP_VERSION 仍为语义版本，供 GitHub 更新比较使用。
+export const DISPLAY_VERSION = "beta0.1";
 export const GITHUB_REPOSITORY_URL =
   "https://github.com/casionone/AgentSessionManager";
 export const GITHUB_LATEST_RELEASE_URL = `${GITHUB_REPOSITORY_URL}/releases/latest`;

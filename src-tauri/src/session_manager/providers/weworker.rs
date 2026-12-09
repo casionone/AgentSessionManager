@@ -506,10 +506,7 @@ mod tests {
         let connection = Connection::open(&db_path).expect("open db");
         create_schema(&connection);
         connection
-            .execute(
-                "INSERT INTO works (id, title) VALUES ('work-1', 't')",
-                [],
-            )
+            .execute("INSERT INTO works (id, title) VALUES ('work-1', 't')", [])
             .expect("insert work");
         connection
             .execute(

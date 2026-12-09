@@ -594,7 +594,12 @@ pub fn delete_session(source: &str, session_id: &str) -> Result<bool, String> {
     let checked_db = roots
         .iter()
         .find_map(|root| super::utils::checked_storage_child(root, &db_path).ok())
-        .ok_or_else(|| format!("AstrBot 数据库路径不在允许的 data root 内：{}", db_path.display()))?;
+        .ok_or_else(|| {
+            format!(
+                "AstrBot 数据库路径不在允许的 data root 内：{}",
+                db_path.display()
+            )
+        })?;
 
     let mut connection = Connection::open(&checked_db)
         .map_err(|error| format!("打开 AstrBot 数据库失败：{error}"))?;

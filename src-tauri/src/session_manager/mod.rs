@@ -701,10 +701,7 @@ fn preflight_deletion(plan: &[SessionMeta]) -> Result<(), String> {
         checked_sqlite_source(&item.provider_id, source_path)?;
     }
     // Halo 是文件型，校验绝对路径与语法；实际归属/符号链接校验在 halo::delete_session。
-    for item in plan
-        .iter()
-        .filter(|item| item.provider_id == "halo")
-    {
+    for item in plan.iter().filter(|item| item.provider_id == "halo") {
         let source_path = item.source_path.as_deref().ok_or("缺少会话路径")?;
         validate_lexical_source_path(Path::new(source_path), &provider_roots("halo")?)?;
     }

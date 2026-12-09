@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import appIcon from "@/icons/app-icon.png";
 import {
-  APP_VERSION,
+  DISPLAY_VERSION,
   GITHUB_LATEST_RELEASE_URL,
   GITHUB_REPOSITORY_URL,
   type AvailableUpdate,
@@ -72,7 +72,7 @@ export function AppTitleBar({
           Agent会话管理
         </span>
         <span className="asm-app-version" data-tauri-drag-region>
-          v{APP_VERSION}
+          {DISPLAY_VERSION}
         </span>
         {availableUpdate && (
           <Tooltip>
