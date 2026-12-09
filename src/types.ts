@@ -18,6 +18,63 @@ export interface SessionMeta {
   sourcePath?: string;
 }
 
+/** 「探索」功能探测出的第三方 Agent 会话源布局。 */
+export type CustomSourceLayout = "json_files" | "jsonl_files" | "sqlite";
+
+export interface CustomFieldMap {
+  role?: string | null;
+  content?: string | null;
+  timestamp?: string | null;
+  messageId?: string | null;
+  title?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  messagesKey?: string | null;
+}
+
+export interface CustomSqliteMap {
+  conversationTable?: string | null;
+  conversationIdColumn?: string | null;
+  titleColumn?: string | null;
+  updatedColumn?: string | null;
+  messageTable?: string | null;
+  messageRefColumn?: string | null;
+  messageTimeColumn?: string | null;
+}
+
+/** 已保存的第三方 Agent 会话源 descriptor。 */
+export interface CustomSource {
+  id: string;
+  name: string;
+  root: string;
+  layout: CustomSourceLayout;
+  fields: CustomFieldMap;
+  sqlite?: CustomSqliteMap | null;
+  confidence: number;
+  enabled: boolean;
+  /** 可写来源允许在本管理器中删除会话；默认 false。 */
+  writable: boolean;
+}
+
+/** 探测结果，尚未保存。 */
+export interface ProbeReport {
+  path: string;
+  suggestedName: string;
+  suggestedId: string;
+  layout: CustomSourceLayout;
+  fields: CustomFieldMap;
+  sqlite?: CustomSqliteMap | null;
+  confidence: number;
+  sampleCount: number;
+  messageCount: number;
+  notes: string[];
+  viable: boolean;
+}
+
+export interface CustomSourceConfig {
+  sources: CustomSource[];
+}
+
 export type ToolKind =
   | "shell"
   | "read"
@@ -258,3 +315,186 @@ export interface ContentSearchResult {
 }
 
 export type SessionContentSearchResult = ContentSearchResult;
+
+/**
+ * 会话结构化元数据标签（M2，无需模型）。
+ * 与后端 `session_manager::tagging` 字段一一对应。
+ */
+export type SessionKind = "primary" | "subsession";
+
+export interface StructuredTags {
+  agent: string;
+  project?: string;
+  kind?: SessionKind;
+  archived?: boolean;
+  cleanupPending?: boolean;
+}
+
+export interface SemanticTags {
+  domains?: string[];
+  taskTypes?: string[];
+  oneLine?: string;
+  confidence?: number;
+}
+
+export interface SessionTags {
+  structured: StructuredTags;
+  semantic?: SemanticTags;
+}
+
+/**
+ * 全量导出压缩包条目（M4）。
+ * 与后端 `session_manager::archive::ArchiveEntry` 字段一一对应。
+ */
+export interface ArchiveEntry {
+  path: string;
+  content: string;
+}
+
+/**
+ * 模型端点配置（M1）。与后端 `session_manager::llm::ModelConfig` 对应。
+ */
+export interface ModelConfig {
+  name?: string;
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  /**
+   * 采样温度。留空则不发送该字段，由服务端决定。
+   * Code Plan 类端点（如方舟 ark-code-latest）会路由到不同后端，
+   * 部分后端只允许 temperature=1，留空是唯一全兼容的选择。
+   */
+  temperature?: number;
+}
+
+/**
+ * 模型配置集合（M1）。与后端 `session_manager::llm::ModelSettings` 对应。
+ */
+export interface ModelSettings {
+  models?: ModelConfig[];
+  taggingEnabled?: boolean;
+  taggingModelIndex?: number;
+  evolutionEnabled?: boolean;
+  evolutionModelIndex?: number;
+}
+
+/**
+ * 单条会话语义打标结果（M3）。与后端 `tagging_pipeline::TagOutcome` 对应。
+ */
+export interface TagOutcome {
+  sessionId: string;
+  tags?: SessionTags;
+  error?: string;
+}
+
+export interface EvolutionProgress {
+  phase: "extracting" | "consolidating" | string;
+  current: number;
+  total: number;
+  title: string;
+  message: string;
+}
+
+export interface EvolutionStats {
+  sessions: number;
+  atoms: number;
+  scenes: number;
+  skills: number;
+  /** 基于会话给出的后续使用建议。 */
+  recommendations: number;
+  /** 等待确认的增量更新数。 */
+  pending: number;
+  questions: number;
+  persona: string;
+  updatedAt?: number;
+}
+
+/** 待确认的增量更新。确认后才写回资产并记录新版本。 */
+export interface PendingUpdate {
+  id: string;
+  action: "new" | "update" | "retract";
+  assetKey: string;
+  kind: string;
+  title: string;
+  proposedContent: string;
+  previousVersion: number;
+  previousContent: string;
+  proposedVersion: number;
+  project: string;
+  sourceLabel: string;
+  priority: number;
+  triggerText: string;
+  createdAt: number;
+  revision: string;
+}
+
+export interface ConfirmOutcome {
+  accepted: number;
+  rejected: number;
+  applied: number;
+}
+
+export interface MemoryAsset {
+  id: string;
+  kind: string;
+  title: string;
+  content: string;
+  project: string;
+  sourceLabel: string;
+  providerId: string;
+  sourcePath: string;
+  sessionId: string;
+  updatedAt: number;
+  version: number;
+  status: string;
+  priority: number;
+  evidence: number;
+  hits: number;
+  lastUsedAt: number;
+}
+
+export interface EvolutionOverview {
+  enabled: boolean;
+  modelConfigured: boolean;
+  stats: EvolutionStats;
+  assets: MemoryAsset[];
+}
+
+export interface EvolutionOutcome {
+  sessionId: string;
+  changed: number;
+  error?: string;
+}
+
+export interface RecallItem {
+  key: string;
+  kind: string;
+  title: string;
+  content: string;
+  score: number;
+  sourceLabel: string;
+  hits: number;
+}
+
+export interface ExportPreview {
+  content: string;
+  assets: number;
+  bytes: number;
+}
+
+export type MemoryExportTarget = "snapshot" | "agents" | "claude" | "skill";
+
+export interface ExportOutcome {
+  path: string;
+  bytes: number;
+  assets: number;
+  target: string;
+  written: boolean;
+}
+
+export interface AskOutcome {
+  answer: string;
+  context: string;
+  recalled: RecallItem[];
+  captured: boolean;
+}

@@ -3,7 +3,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Only explicit release metadata is edited. Dependency versions are never touched.
-const windowTitle = /("title"\s*:\s*"Agent会话管理\s+v)([^"\r\n]+)(")/g;
+// 展示版本（beta 徽标）与内部语义版本分离：内部版本仍走 X.Y.Z 供构建/升级比较，
+// 窗口标题与前端标题栏统一展示 DISPLAY_VERSION。
+const DISPLAY_VERSION = "beta0.1";
+// 标题里的 v 前缀做成可选且不捕获，替换时统一写入 DISPLAY_VERSION（不带 v）。
+const windowTitle = /("title"\s*:\s*"Agent会话管理\s+)(?:v)?([^"\r\n]+)(")/g;
 
 /**
  * Locate top-level `"version": "..."` string properties on a root JSON object
@@ -186,7 +190,8 @@ export function synchronizeVersion(root, { check = false, version } = {}) {
       }
       after = after.replace(
         pattern,
-        (_match, prefix, _oldVersion, suffix) => `${prefix}${version}${suffix}`,
+        (_match, prefix, _oldVersion, suffix) =>
+          `${prefix}${pattern === windowTitle ? DISPLAY_VERSION : version}${suffix}`,
       );
     }
     return { path, relativePath, before, after };

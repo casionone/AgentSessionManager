@@ -1,4 +1,5 @@
 name: CI
+# workflow re-scan after enabling Actions on fork
 
 on:
   push:
@@ -110,4 +111,34 @@ jobs:
           path: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install locked frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Use upstream crates.io on GitHub-hosted runners
+        run: rm -f .cargo/config.toml
+      - name: Prepare Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Build macOS packages
+        run: pnpm build
+      - name: Upload macOS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-session-manager-macos-${{ github.sha }}
+          path: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*.app
           if-no-files-found: error

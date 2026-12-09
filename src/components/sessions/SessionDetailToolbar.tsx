@@ -7,8 +7,10 @@ import {
   ChevronsUpDown,
   Copy,
   Download,
+  Loader2,
   PanelRight,
   Search,
+  Sparkles,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -43,6 +45,8 @@ export interface SessionDetailToolbarProps {
   onToggleExpandAllTimelines: () => void;
   onCopyMarkdown: () => void;
   onExportMarkdown: () => void;
+  onTagSession: () => void;
+  isTagging: boolean;
   onToggleDetailSearch: () => void;
   onToggleOutline: () => void;
 }
@@ -65,6 +69,8 @@ export const SessionDetailToolbar = memo(function SessionDetailToolbar({
   onToggleExpandAllTimelines,
   onCopyMarkdown,
   onExportMarkdown,
+  onTagSession,
+  isTagging,
   onToggleDetailSearch,
   onToggleOutline,
 }: SessionDetailToolbarProps) {
@@ -244,6 +250,39 @@ export const SessionDetailToolbar = memo(function SessionDetailToolbar({
             <TooltipContent>
               {t("sessionManager.exportMarkdownSaveAs", {
                 defaultValue: "选择位置导出为 Markdown (.md)",
+              })}
+            </TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="asm-detail-tool asm-detail-export-btn"
+                aria-label={t("sessionManager.tagSession", {
+                  defaultValue: "AI 语义打标",
+                })}
+                onClick={onTagSession}
+                disabled={isTagging}
+              >
+                {isTagging ? (
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {t("sessionManager.tagSession", {
+                    defaultValue: "AI 打标",
+                  })}
+                </span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("sessionManager.tagSessionTooltip", {
+                defaultValue:
+                  "调用已配置的模型为当前会话生成语义标签（需先启用）",
               })}
             </TooltipContent>
           </Tooltip>

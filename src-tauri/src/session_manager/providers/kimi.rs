@@ -25,7 +25,7 @@ use super::utils::{
     checked_storage_child, ensure_readable_size, extract_text, is_reparse_or_symlink,
     is_safe_session_id, parse_timestamp_to_ms, path_basename, read_head_tail_lines,
     remove_path_if_exists, scan_warning, truncate_summary, FileParseCache, JsonlSpan, LineSpans,
-    TITLE_MAX_CHARS,
+    ScannedLine, TITLE_MAX_CHARS,
 };
 
 const PROVIDER_ID: &str = "kimi";
@@ -1137,14 +1137,19 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
 
     // Preserve physical 0-based line indices (including blank/malformed lines) for `agent.switched` `base.line`.
     let mut records: Vec<(JsonlSpan, Value)> = Vec::new();
-    while let Some(line) = lines
-        .next_line()
-        .map_err(|e| format!("Failed to read Kimi transcript: {e}"))?
-    {
-        records.push((
-            line.span,
-            serde_json::from_slice::<Value>(line.bytes).unwrap_or(Value::Null),
-        ));
+    loop {
+        let line = lines
+            .next_line()
+            .map_err(|e| format!("Failed to read Kimi transcript: {e}"))?;
+        match line {
+            ScannedLine::Eof => break,
+            // 超限行仍占一个物理行位，避免 `base.line` 与分支切换下标整体错位。
+            ScannedLine::Oversized(span) => records.push((span, Value::Null)),
+            ScannedLine::Line(line) => records.push((
+                line.span,
+                serde_json::from_slice::<Value>(line.bytes).unwrap_or(Value::Null),
+            )),
+        }
     }
 
     let active = active_record_indices(&records)?;

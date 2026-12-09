@@ -1010,6 +1010,18 @@ pub struct LineSpan<'a> {
     pub bytes: &'a [u8],
 }
 
+/// [`LineSpans::next_line`] 的结果。
+///
+/// 正文读取（`load_messages`）不能因为单行超限就让整份会话不可读：
+/// 超限记录（内嵌 base64 截图、整段构建日志等）排空后跳过，游标仍停在下一行行首。
+pub enum ScannedLine<'a> {
+    Line(LineSpan<'a>),
+    /// 超过 `MAX_SCAN_LINE_BYTES` 的记录。字节区间仍可用于保持“物理行号”对齐，
+    /// 但内容已被丢弃，不能据此回取原文。
+    Oversized(JsonlSpan),
+    Eof,
+}
+
 /// 逐行读取并累计字节偏移，供需要按需回取原文的 JSONL 解析器共用。
 pub struct LineSpans<R> {
     reader: R,
@@ -1041,42 +1053,71 @@ impl<R: BufRead> LineSpans<R> {
         self.offset
     }
 
-    pub fn next_line(&mut self) -> io::Result<Option<LineSpan<'_>>> {
+    /// 逐行读取；超过 `MAX_SCAN_LINE_BYTES` 的记录会先被完整排空再以
+    /// [`ScannedLine::Oversized`] 报告，而不会让整个解析过程失败。
+    ///
+    /// 排空是必需的：越过预算后若不继续消费到 `\n`，后续所有行都会从错误的偏移开始解析。
+    pub fn next_line(&mut self) -> io::Result<ScannedLine<'_>> {
         self.buf.clear();
-        let read = (&mut self.reader)
-            .take(MAX_SCAN_LINE_BYTES + 1)
-            .read_until(b'\n', &mut self.buf)?;
-        if read == 0 {
-            return Ok(None);
-        }
-        if read as u64 > MAX_SCAN_LINE_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Session JSONL record exceeds 4 MiB line budget",
-            ));
-        }
-        let offset = self.offset;
-        self.offset += read as u64;
-
-        let mut end = self.buf.len();
-        if end > 0 && self.buf[end - 1] == b'\n' {
-            end -= 1;
-            if end > 0 && self.buf[end - 1] == b'\r' {
-                end -= 1;
+        let mut oversized = false;
+        let mut read = 0u64;
+        let mut terminated = false;
+        loop {
+            let (take, hit_newline) = {
+                let available = self.reader.fill_buf()?;
+                if available.is_empty() {
+                    break;
+                }
+                let (content_len, hit_newline) = match available.iter().position(|&b| b == b'\n') {
+                    Some(pos) => (pos, true),
+                    None => (available.len(), false),
+                };
+                let taken = content_len + usize::from(hit_newline);
+                if !oversized {
+                    // 预算按“含行尾 `\n` 的整行字节数”计算。
+                    if read + taken as u64 <= MAX_SCAN_LINE_BYTES {
+                        self.buf.extend_from_slice(&available[..content_len]);
+                    } else {
+                        self.buf.clear();
+                        oversized = true;
+                    }
+                }
+                (taken, hit_newline)
+            };
+            read += take as u64;
+            self.reader.consume(take);
+            if hit_newline {
+                terminated = true;
+                break;
             }
         }
-        Ok(Some(LineSpan {
-            span: JsonlSpan {
-                offset,
-                len: u32::try_from(read).unwrap_or(u32::MAX),
-                segment: self.segment,
-            },
+        if read == 0 && !oversized {
+            return Ok(ScannedLine::Eof);
+        }
+        let offset = self.offset;
+        self.offset += read;
+        let span = JsonlSpan {
+            offset,
+            len: u32::try_from(read).unwrap_or(u32::MAX),
+            segment: self.segment,
+        };
+        if oversized {
+            return Ok(ScannedLine::Oversized(span));
+        }
+        let mut end = self.buf.len();
+        if terminated && end > 0 && self.buf[end - 1] == b'\r' {
+            end -= 1;
+        }
+        Ok(ScannedLine::Line(LineSpan {
+            span,
             bytes: &self.buf[..end],
         }))
     }
 }
 
 /// 逐行读取 JSONL，跳过空行与损坏行，回调接收 `(字节区间, Value)`。
+///
+/// 超限单行（内嵌 base64 截图、整段构建日志）会被排空后跳过，而不是让整份会话不可读。
 pub fn for_each_jsonl_value(
     path: &Path,
     mut f: impl FnMut(JsonlSpan, Value) -> Result<(), String>,
@@ -1084,10 +1125,16 @@ pub fn for_each_jsonl_value(
     ensure_readable_size(path)?;
     let file = File::open(path).map_err(|e| format!("Failed to open session file: {e}"))?;
     let mut lines = LineSpans::new(BufReader::new(file));
-    while let Some(line) = lines
-        .next_line()
-        .map_err(|e| format!("Failed to read session file: {e}"))?
-    {
+    loop {
+        let line = match lines
+            .next_line()
+            .map_err(|e| format!("Failed to read session file: {e}"))?
+        {
+            ScannedLine::Eof => break,
+            ScannedLine::Oversized(_) => continue,
+            ScannedLine::Line(line) => line,
+        };
+        let span = line.span;
         let bytes = line.bytes.trim_ascii();
         if bytes.is_empty() {
             continue;
@@ -1095,7 +1142,7 @@ pub fn for_each_jsonl_value(
         let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
             continue;
         };
-        f(line.span, value)?;
+        f(span, value)?;
     }
     Ok(())
 }
@@ -1260,6 +1307,70 @@ mod tests {
         let mut files = vec![PathBuf::from("existing")];
         assert!(collect_files_where_checked(&root, |_| true, &mut files).is_err());
         assert_eq!(files, vec![PathBuf::from("existing")]);
+    }
+
+    #[test]
+    fn line_spans_skip_oversized_records_without_desyncing_offsets() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("spans.jsonl");
+        let oversized = "x".repeat(MAX_SCAN_LINE_BYTES as usize + 64 * 1024);
+        let content = format!("aa\n{oversized}\nbb\r\ncc");
+        std::fs::write(&path, &content).unwrap();
+
+        let file = File::open(&path).unwrap();
+        let mut spans = LineSpans::new(BufReader::new(file));
+        let mut seen: Vec<(String, JsonlSpan)> = Vec::new();
+        loop {
+            match spans.next_line().unwrap() {
+                ScannedLine::Eof => break,
+                ScannedLine::Oversized(span) => seen.push(("oversized".to_string(), span)),
+                ScannedLine::Line(line) => {
+                    assert!(!line.bytes.contains(&b'\n'));
+                    let text = std::str::from_utf8(line.bytes).unwrap().to_string();
+                    seen.push((text, line.span));
+                }
+            }
+        }
+
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[0].0, "aa");
+        assert_eq!(seen[1].0, "oversized");
+        // \r\n 的 \r 被剥离，但 span.len 仍计入整行字节（含 \n）。
+        assert_eq!(seen[2].0, "bb");
+        assert_eq!(seen[3].0, "cc");
+        assert_eq!(seen[3].1.offset, content.len() as u64 - 2);
+        assert_eq!(seen[1].1.offset, 3);
+        assert_eq!(
+            seen[1].1.len as usize,
+            oversized.len() + 1,
+            "oversized span must cover the whole physical line"
+        );
+        // 每个 span 必须能在原文里精确还原出对应行。
+        let raw = std::fs::read_to_string(&path).unwrap();
+        for (_, span) in &seen {
+            let slice = &raw[span.offset as usize..(span.offset as usize + span.len as usize)];
+            assert!(slice.ends_with('\n') || slice == "cc");
+        }
+    }
+
+    #[test]
+    fn for_each_jsonl_value_skips_oversized_lines() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("values.jsonl");
+        let oversized = "x".repeat(MAX_SCAN_LINE_BYTES as usize + 1);
+        std::fs::write(
+            &path,
+            format!("{{\"n\":1}}\n{{\"blob\":\"{oversized}\"}}\n{{\"n\":2}}\n"),
+        )
+        .unwrap();
+
+        let mut values = Vec::new();
+        for_each_jsonl_value(&path, |_, value| {
+            values.push(value["n"].as_i64());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(values, vec![Some(1), Some(2)]);
     }
 
     #[test]

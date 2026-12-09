@@ -4,7 +4,7 @@
 
 # Agent会话管理
 
-**面向 13 种本地编码 Agent 的一站式桌面会话浏览、结构化阅读、全文检索与安全清理工具**
+**面向 16 种本地 AI Agent 的一站式桌面会话浏览、结构化阅读、全文检索与安全清理工具**
 
 <sub>Standalone desktop session manager for local coding agents — browse, full-text search, inspect chain-of-thought & diffs, export Markdown, and safely clean up Codex, Claude Code, Gemini CLI, GitHub Copilot, DeepSeek Harness, WorkBuddy, CodeBuddy, Kimi CLI, OpenClaw, OpenCode, ZCode, Pi and Grok Build sessions on Windows and Linux.</sub>
 
@@ -36,13 +36,15 @@
 
 ## ✨ 主要特性
 
-- 🔍 **十三种编码 Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build** 的本地会话记录、父子代理谱系与项目目录绑定。
+- 🔍 **十六种 AI Agent，一站式纳管**：原生解析 **Codex、Claude Code、Gemini CLI、GitHub Copilot、DeepSeek Harness、WorkBuddy、CodeBuddy、Kimi CLI、OpenClaw、OpenCode、ZCode、Pi、Grok Build、Halo、WeWorker、AstrBot** 的本地会话记录、父子代理谱系与项目目录绑定。其中 Halo、WeWorker 与 AstrBot 为只读接入（浏览、结构化阅读与全文检索），删除请在原工具中完成。
+- 🧭 **第三方 Agent 探索接入**：侧边栏工具条的「探索」按钮可探测本机 JSON / JSONL / SQLite 会话数据，也可输入组件名或代码仓库地址（自动解析本机常见安装位置）。探测结果展示置信度、样本数与字段映射，确认后保存为 descriptor 并立即出现在 Agent 筛选与会话列表中，无需重新编译；JSON / JSONL / SQLite 三种布局均可解析正文，探测与浏览按只读方式打开并保留 WAL。保存时可选择**只读来源**或**可写来源**：默认只读，仅浏览与检索；显式选择可写后，可在管理器中删除该来源的单个会话（JSON / JSONL 删除会话文件，SQLite 在同一事务中删除会话与消息记录）。可写删除仍受根目录白名单、符号链接防护、Agent 进程检测与待清理 journal 约束，且不会删除整个数据库或项目目录。配置保存在本机应用数据目录的 `custom-sources.json`。
 - 🧠 **两段式思维链与结构化阅读引擎**：
   - 按各 Agent 原生视觉风格呈现推理块（`✻ 思考中…` / `• 推理` / `✦ 想法` / `Thought` / `Thinking…`），默认单行展示摘要、字数与耗时，点击展开预览并可经 `ContentRef` 按需分页拉取最高 2 MB 完整推理正文；加密推理块静态标识「思考内容不可见」。
   - 顶栏 **`全部 | 对话 | 改动`** 三态视图与会话内搜索、Markdown 复制及 `.md` 导出全链路联动（切至 `对话` 一键呈现纯净问答，切至 `改动` 聚焦代码修改清单）。
 - 🛠️ **工具配对、连续步骤合并与内联 Diff 补丁**：
   - 按 `callId` 精确配对工具调用与返回结果，自动将连续读文件/搜索折叠为 `Explored · 查看了 X 个文件、搜索 Y 次`，同服务连续 MCP 调用折叠为 `Called {server} N times`；失败命令在折叠态下自动置顶常显。
   - 文件编辑/写入内置行号着色的 **`统一 Diff | 原始补丁`** 视图，并支持 **`展开过程 / 收起过程`** 全局控制。
+- 🧠 **本地记忆与经验复用（默认关闭）**：在「模型配置」中单独授权自进化后，通过标题栏「本地记忆中心」主动勾选会话提炼 L1 原子记忆、L2 场景、L3 长期画像与可复用 Skill；原始 Agent 文件保持只读。支持增量去重、来源追踪、记忆检索与删除、带召回证据的经验问答，以及回答再沉淀。记忆资产和游标仅保存在本机 `evolution.db`；可使用本地 Ollama，**使用远程模型时，所选正文、问题和召回经验会发送到该端点**。
 - ⚡ **跨会话正文全文检索（SQLite FTS5）**：开启搜索框右侧「正文」开关即可在后台增量构建本地 SQLite FTS5（`trigram` + 短词，`INDEX_VERSION = 2` 仅索引非注入正文）索引，展示高亮摘录卡片并一键跳转到目标轮次对应行；关闭开关立即彻底删除索引文件。
 - 📤 **原生「另存为」导出 `.md` 与路径胶囊定位**：
   - 点击 **`导出 .md`** 弹出系统原生保存对话框（Windows 端在独立 STA 线程调用 COM `IFileSaveDialog`），由用户自由选择保存目录与文件名。
@@ -56,11 +58,12 @@
 
 ```mermaid
 flowchart LR
-  subgraph Agents["13 种本地 Agent 原始存储（只读解析，零格式侵入）"]
+  subgraph Agents["16 种本地 Agent 原始存储（只读解析，零格式侵入）"]
     A1["Claude Code / WorkBuddy / CodeBuddy<br/>JSONL · SQLite · Rollback 边车"]
     A2["Codex / Grok Build / DeepSeek<br/>Rollout JSONL · Zstd · SQLite"]
     A3["OpenCode / ZCode / Pi / OpenClaw<br/>SQLite WAL · DAG · JSON"]
     A4["Gemini CLI / Copilot / Kimi<br/>Chats JSONL · Events · Wire"]
+    A5["Halo / WeWorker / AstrBot<br/>JSON 会话 · SQLite WAL（只读）"]
   end
 
   subgraph Engine["Rust 本机核心引擎（Tauri v2）"]
@@ -84,6 +87,7 @@ flowchart LR
   B2 --> C2
   B3 --> C1
   B4 --> C1
+  A5 --> B1
   C3 --> B5
 ```
 
@@ -92,7 +96,7 @@ flowchart LR
 ## 🗂️ 支持的 Agent 与会话位置
 
 <details open>
-<summary><b>查看全部 13 种 Agent 的本地扫描路径与环境变量覆盖规则</b> <sub>（点击折叠 / 展开）</sub></summary>
+<summary><b>查看全部 16 种 Agent 的本地扫描路径与环境变量覆盖规则</b> <sub>（点击折叠 / 展开）</sub></summary>
 
 | Agent | 会话数据位置与环境变量覆盖 |
 | --- | --- |
@@ -109,11 +113,14 @@ flowchart LR
 | **ZCode** | `~/.zcode/cli/db/db.sqlite`、`~/.zcode/v2/tasks-index.sqlite`，可用 `ZCODE_DATA_BASE_DIR`、`ZCODE_STORAGE_DIR` 覆盖 |
 | **Pi** | `~/.pi/agent`（`sessions/`，兼容 `@mariozechner` 与 `@earendil-works` 分支），可用 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR` 覆盖 |
 | **Grok Build** | `~/.grok/sessions`、`~/.grok/archived_sessions`，可用 `GROK_HOME`（兼容 `GROK_CONFIG_DIR`）覆盖 |
+| **Halo** | `HALO_DATA_DIR` 或 `~/.halo`（开发态 `~/.halo-dev`）下的 `spaces-index.json`；各 space 的 `.halo/conversations/{id}.json` 与 `{id}.thoughts.json`（临时 space 为 `conversations/`）。**仅支持浏览与检索，不支持删除** |
+| **WeWorker** | `~/.weworker/works.db`（`works` / `projects` / `messages` 表）与 `archived-works.json`，可用 `WEWORKER_HOME` 覆盖。**仅支持浏览与检索，不支持删除** |
+| **AstrBot** | `ASTRBOT_ROOT/data/data_v4.db`，或桌面版 `~/.astrbot/data/`、源码目录 `~/AstrBot/data/`。兼容旧版 `conversations` 单表与新版 `conversations_v3` + `conversation_events` 事件表（只读打开，含 WAL）。**仅支持浏览与检索，不支持删除** |
 
 </details>
 
 > [!NOTE]
-> Windows 下 `~` 即 `%USERPROFILE%`。扫描、全文索引、结构化阅读与导出全部在本机离线完成，不会修改或迁移各 Agent 的原始存储格式，也不会上传任何会话内容（启动时仅访问 GitHub Releases API 检查新版本）。
+> Windows 下 `~` 即 `%USERPROFILE%`。扫描、全文索引、结构化阅读与导出全部在本机离线完成，不会修改或迁移各 Agent 的原始存储格式，默认也不上传会话内容（启动时仅访问 GitHub Releases API 检查新版本）。只有用户显式启用模型打标或本地自进化，并主动发起相应操作时，所选正文、问题或召回经验才会发送给配置的模型端点；本地模型不会因此出机，远程模型的隐私边界以该端点为准。
 
 ---
 
@@ -138,7 +145,7 @@ sudo apt install ./Agent会话管理_X.Y.Z_amd64.deb
 <details>
 <summary><b>会话内容会被上传吗？正文搜索索引保存在哪里？</b></summary>
 
-不会上传。扫描、结构化解析、全文索引与导出全部在本机完成。开启「正文」检索时，本地索引保存在系统应用数据目录下的 `AgentSessionManager/session-index.db`；关闭「正文」开关会立即删除该索引文件。
+默认不会。扫描、结构化解析、全文索引与导出全部在本机完成。开启「正文」检索时，本地索引保存在系统应用数据目录下的 `AgentSessionManager/session-index.db`；关闭「正文」开关会立即删除该索引文件。语义打标和自进化是独立授权的可选功能：主动打标或提炼时会把所选正文发送给配置的模型；经验问答会发送问题与召回经验。使用远程模型意味着这些内容会出机，建议使用本地 Ollama 或可信内网端点。自进化资产保存在 `AgentSessionManager/evolution.db`，可在记忆中心逐项删除；目前不提供批量清空入口。
 
 </details>
 

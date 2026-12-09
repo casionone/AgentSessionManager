@@ -31,6 +31,10 @@ pub enum ToolSource {
     OpenCode,
     /// Pi 与 OpenClaw（同构）
     Pi,
+    /// Halo 桌面 AI 工作台
+    Halo,
+    /// WeWorker 网站自动化 Agent
+    WeWorker,
     /// DeepSeek / Kimi / Grok Build / Copilot 等通用推断
     Generic,
 }
@@ -138,6 +142,18 @@ pub fn normalize_tool(
             "fetch" => Web,
             _ => Other,
         },
+        ToolSource::Halo => generic_kind(raw_name),
+        ToolSource::WeWorker => {
+            // WeWorker 的 Adapter 调用形如 `<adapter-id>.<tool-id>`，归到 Web。
+            if raw_name.contains('.')
+                || raw_name.starts_with("webcli")
+                || raw_name.starts_with("adapter")
+            {
+                Web
+            } else {
+                generic_kind(raw_name)
+            }
+        }
         ToolSource::Generic => generic_kind(raw_name),
     };
     NormalizedTool::of(kind)

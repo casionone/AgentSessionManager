@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Boxes,
   CalendarClock,
+  Compass,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Crosshair,
+  FileArchive,
   FileSearch,
   FolderOpen,
   MessageSquare,
+  Loader2,
   RefreshCw,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -83,11 +87,18 @@ interface SessionListSidebarProps {
   sessionsError: unknown;
   scanWarnings: string[];
   onRescan: () => void;
+  onOpenCustomSources: () => void;
+  onExportAll?: () => void;
+  isExportingAll?: boolean;
+  onBatchTagAll?: () => void;
+  customProviderIds: string[];
   deletableFilteredSessions: SessionMeta[];
   selectedDeletableSessions: SessionMeta[];
   allFilteredSelected: boolean;
   onToggleSelectAll: () => void;
   onClearSelection: () => void;
+  onBatchTag?: () => void;
+  isBatchTagging?: boolean;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   searchTerms: string[];
@@ -146,11 +157,18 @@ export function SessionListSidebar({
   sessionsError,
   scanWarnings,
   onRescan,
+  onOpenCustomSources,
+  onExportAll,
+  isExportingAll = false,
+  onBatchTagAll,
+  customProviderIds,
   deletableFilteredSessions,
   selectedDeletableSessions,
   allFilteredSelected,
   onToggleSelectAll,
   onClearSelection,
+  onBatchTag,
+  isBatchTagging = false,
   searchQuery,
   onSearchQueryChange,
   searchTerms,
@@ -346,6 +364,13 @@ export function SessionListSidebar({
       statusCounts.child >
       0 || statusFilter !== "all";
   const paginationResetKey = `${providerFilter}\u0000${statusFilter}\u0000${searchTerms.join(" ")}\u0000${listViewMode}\u0000${contentSearchEnabled}`;
+  const providerFilterOptions = useMemo(() => {
+    const builtins = new Set<string>(PROVIDER_FILTER_ORDER);
+    return [
+      ...PROVIDER_FILTER_ORDER,
+      ...customProviderIds.filter((id) => !builtins.has(id)),
+    ];
+  }, [customProviderIds]);
 
   return (
     <div className="asm-list" onContextMenu={(event) => event.preventDefault()}>
@@ -402,7 +427,7 @@ export function SessionListSidebar({
                 </span>
               </div>
             </SelectItem>
-            {PROVIDER_FILTER_ORDER.map((providerId) => (
+            {providerFilterOptions.map((providerId) => (
               <SelectItem
                 key={providerId}
                 value={providerId}
@@ -505,6 +530,91 @@ export function SessionListSidebar({
                 : t("sessionManager.expandAllGroups", {
                     defaultValue: "展开全部分组",
                   })}
+            </TooltipContent>
+          </Tooltip>
+        )}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="asm-list-tool-button"
+              aria-label={t("sessionManager.exploreAgentTitle", {
+                defaultValue: "探索第三方 Agent",
+              })}
+              onClick={onOpenCustomSources}
+            >
+              <Compass className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t("sessionManager.exploreAgentTitle", {
+              defaultValue: "探索第三方 Agent",
+            })}
+          </TooltipContent>
+        </Tooltip>
+        {onExportAll && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="asm-list-tool-button"
+                aria-label={
+                  isExportingAll
+                    ? t("sessionManager.exportingAll", {
+                        defaultValue: "正在导出全部会话",
+                      })
+                    : t("sessionManager.exportAll", {
+                        defaultValue: "导出全部会话为压缩包",
+                      })
+                }
+                onClick={onExportAll}
+                disabled={isExportingAll}
+              >
+                <FileArchive
+                  className={`size-3.5 ${isExportingAll ? "animate-pulse" : ""}`}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {isExportingAll
+                ? t("sessionManager.exportingAll", {
+                    defaultValue: "正在导出全部会话",
+                  })
+                : t("sessionManager.exportAll", {
+                    defaultValue: "导出全部会话为压缩包",
+                  })}
+            </TooltipContent>
+          </Tooltip>
+        )}
+        {onBatchTagAll && deletableFilteredSessions.length > 0 && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="asm-list-tool-button"
+                aria-label={t("sessionManager.batchTagAll", {
+                  defaultValue: "一键批量打标当前会话",
+                })}
+                data-testid="batch-tag-all"
+                onClick={onBatchTagAll}
+                disabled={isBatchTagging}
+              >
+                <Sparkles
+                  className={`size-3.5 ${isBatchTagging ? "animate-spin" : ""}`}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("sessionManager.batchTagAllTooltip", {
+                defaultValue: "为当前筛选的 {{count}} 条会话批量打标",
+                count: deletableFilteredSessions.length,
+              })}
             </TooltipContent>
           </Tooltip>
         )}
@@ -1038,6 +1148,26 @@ export function SessionListSidebar({
               })}
             </span>
             <span className="asm-toolbar-spacer" />
+            {onBatchTag && selectedDeletableSessions.length > 0 && (
+              <button
+                type="button"
+                className="asm-status-action"
+                disabled={isBatchTagging}
+                onClick={onBatchTag}
+                title={t("sessionManager.batchTagTooltip", {
+                  defaultValue: "调用配置的模型为已选会话生成语义标签",
+                })}
+              >
+                {isBatchTagging ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                {t("sessionManager.batchTag", {
+                  defaultValue: "批量打标",
+                })}
+              </button>
+            )}
             {deletableFilteredSessions.length > 0 && (
               <button
                 type="button"

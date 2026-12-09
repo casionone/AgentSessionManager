@@ -1,11 +1,29 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  ArchiveEntry,
+  ConfirmOutcome,
   ContentRef,
   ContentSearchResult,
+  CustomSource,
+  CustomSourceConfig,
+  AskOutcome,
+  EvolutionOutcome,
+  EvolutionOverview,
+  EvolutionProgress,
+  ExportOutcome,
+  ExportPreview,
   ImageRef,
+  MemoryAsset,
+  MemoryExportTarget,
+  ModelConfig,
+  ModelSettings,
+  PendingUpdate,
+  ProbeReport,
   SessionIndexStatus,
   SessionMessage,
   SessionMeta,
+  SessionTags,
+  TagOutcome,
   TurnIndex,
 } from "@/types";
 
@@ -358,5 +376,148 @@ export const sessionsApi = {
       defaultDir,
       content,
     });
+  },
+
+  /**
+   * 全量导出压缩包：把一组 `(path, content)` 条目打包成 zip 并弹系统保存面板。
+   * `path` 必须为 zip 内相对路径（后端会拒绝越界与绝对路径）。
+   */
+  async saveZipExport(
+    defaultFilename: string,
+    entries: ArchiveEntry[],
+    defaultDir?: string,
+  ): Promise<string | null> {
+    return await invoke<string | null>("save_zip_export", {
+      defaultFilename,
+      defaultDir,
+      entries,
+    });
+  },
+
+  /** 生成指定会话的结构化元数据标签（M2，无需模型）。 */
+  async getSessionTags(meta: SessionMeta): Promise<SessionTags> {
+    return await invoke<SessionTags>("get_session_tags", { meta });
+  },
+
+  /** 读取模型配置（M1）。 */
+  async listModelSettings(): Promise<ModelSettings> {
+    return await invoke<ModelSettings>("list_model_settings");
+  },
+
+  /** 保存模型配置（M1）。 */
+  async saveModelSettings(settings: ModelSettings): Promise<void> {
+    await invoke("save_model_settings", { settings });
+  },
+
+  /** 测试模型连接（M1），返回回复文本。 */
+  async pingModel(config: ModelConfig): Promise<string> {
+    return await invoke<string>("ping_model", { config });
+  },
+
+  /** 单条会话语义打标（M3）。 */
+  async tagSession(meta: SessionMeta): Promise<TagOutcome> {
+    return await invoke<TagOutcome>("tag_session_with_model", { meta });
+  },
+
+  /** 批量会话语义打标（M3）。 */
+  async tagSessions(metas: SessionMeta[]): Promise<TagOutcome[]> {
+    return await invoke<TagOutcome[]>("tag_sessions_with_model", { metas });
+  },
+
+  /** 读取本地记忆、场景、Skill 和长期画像。 */
+  async getEvolutionOverview(): Promise<EvolutionOverview> {
+    return await invoke<EvolutionOverview>("get_evolution_overview");
+  },
+
+  /** 用户显式发起所选会话的增量提炼，原始 Agent 文件保持只读。 */
+  async evolveSessions(
+    metas: SessionMeta[],
+    onProgress: (progress: EvolutionProgress) => void,
+  ): Promise<EvolutionOutcome[]> {
+    const channel = new Channel<EvolutionProgress>();
+    channel.onmessage = onProgress;
+    return await invoke<EvolutionOutcome[]>("evolve_sessions", {
+      metas,
+      onProgress: channel,
+    });
+  },
+
+  /** 先本地检索，再把问题、召回经验和回答写入模型请求。 */
+  async askEvolvedMemory(
+    question: string,
+    capture: boolean,
+  ): Promise<AskOutcome> {
+    return await invoke<AskOutcome>("ask_evolved_memory", {
+      question,
+      capture,
+    });
+  },
+
+  async deleteEvolutionAsset(key: string): Promise<void> {
+    await invoke("delete_evolution_asset", { key });
+  },
+
+  /** 预览将要写给 Agent 的记忆文件正文，不做任何写入。 */
+  async previewMemoryExport(): Promise<ExportPreview> {
+    return await invoke<ExportPreview>("preview_memory_export");
+  },
+
+  /** 把本地记忆写入 Agent 可读取的位置（快照 / AGENTS.md / CLAUDE.md / 技能目录）。 */
+  async exportEvolvedMemory(
+    target: MemoryExportTarget,
+    projectDir?: string,
+  ): Promise<ExportOutcome> {
+    return await invoke<ExportOutcome>("export_evolved_memory", {
+      target,
+      projectDir: projectDir?.trim() || null,
+    });
+  },
+
+  /** 长期未被召回的低价值记忆，供用户确认后清理。 */
+  async listPruneCandidates(): Promise<MemoryAsset[]> {
+    return await invoke<MemoryAsset[]>("list_prune_candidates");
+  },
+
+  /** 列出待确认的增量更新。 */
+  async listPendingUpdates(): Promise<PendingUpdate[]> {
+    return await invoke<PendingUpdate[]>("list_pending_updates");
+  },
+
+  /** 确认指定增量更新，写回资产并记录版本历史。 */
+  async confirmEvolutionUpdates(ids: string[]): Promise<ConfirmOutcome> {
+    return await invoke<ConfirmOutcome>("confirm_evolution_updates", { ids });
+  },
+
+  /** 拒绝指定增量更新，不动已落地资产。 */
+  async rejectEvolutionUpdates(ids: string[]): Promise<ConfirmOutcome> {
+    return await invoke<ConfirmOutcome>("reject_evolution_updates", { ids });
+  },
+
+  /** 查看某条资产的版本演进历史。 */
+  async evolutionAssetHistory(key: string): Promise<PendingUpdate[]> {
+    return await invoke<PendingUpdate[]>("evolution_asset_history", { key });
+  },
+
+  /** 探测本机路径能否作为第三方 Agent 的只读会话源。 */
+  async probeAgentSource(
+    input: string,
+    componentName?: string,
+  ): Promise<ProbeReport> {
+    return await invoke<ProbeReport>("probe_agent_source", {
+      input,
+      componentName: componentName?.trim() || undefined,
+    });
+  },
+
+  async listCustomSources(): Promise<CustomSourceConfig> {
+    return await invoke<CustomSourceConfig>("list_custom_sources");
+  },
+
+  async saveCustomSource(source: CustomSource): Promise<CustomSourceConfig> {
+    return await invoke<CustomSourceConfig>("save_custom_source", { source });
+  },
+
+  async removeCustomSource(id: string): Promise<CustomSourceConfig> {
+    return await invoke<CustomSourceConfig>("remove_custom_source", { id });
   },
 };

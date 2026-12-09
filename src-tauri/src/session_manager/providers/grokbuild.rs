@@ -15,7 +15,7 @@ use super::utils::{
     checked_storage_child, collect_files_where_checked, ensure_readable_size, extract_text,
     is_reparse_or_symlink, is_safe_session_id, order_selected_children, parse_timestamp_to_ms,
     scan_warning, truncate_summary, validate_parent_graph, FileParseCache, JsonlSpan, LineSpans,
-    TITLE_MAX_CHARS,
+    ScannedLine, TITLE_MAX_CHARS,
 };
 
 const MAX_CWD_FILE_BYTES: u64 = 4096;
@@ -139,11 +139,13 @@ fn read_chat_messages(reader: impl BufRead) -> Result<Vec<SessionMessage>, Strin
     let mut line_num = 0usize;
     loop {
         line_num += 1;
-        let Some(line) = lines.next_line().map_err(|error| {
+        let line = lines.next_line().map_err(|error| {
             format!("Failed to read Grok Build chat history at line {line_num}: {error}")
-        })?
-        else {
-            break;
+        })?;
+        let line = match line {
+            ScannedLine::Eof => break,
+            ScannedLine::Oversized(_) => continue,
+            ScannedLine::Line(line) => line,
         };
         let raw_line = std::str::from_utf8(line.bytes).map_err(|error| {
             format!("Failed to read Grok Build chat history at line {line_num}: {error}")

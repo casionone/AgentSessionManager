@@ -27,3 +27,6 @@ mainWindow.js
 
 # Tauri/Inno 构建产物
 installer/Output/
+
+# WorkBuddy 工作区数据（临时依赖/记忆，不入库）
+.workbuddy/

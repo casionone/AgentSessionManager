@@ -69,6 +69,20 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         let (root, path) =
             super::providers::workbuddy::resolve_sqlite_jsonl_for_content(source_path)?;
         SourceLocation::Path { path, root }
+    } else if source_path.starts_with("sqlite-weworker:") {
+        if provider_id != "weworker" {
+            return Err("会话来源与 Agent 不匹配".to_string());
+        }
+        let (db, session_id) =
+            super::providers::weworker::validate_sqlite_source_for_content(source_path)?;
+        SourceLocation::Sqlite { db, session_id }
+    } else if source_path.starts_with("sqlite-astrbot:") {
+        if provider_id != "astrbot" {
+            return Err("会话来源与 Agent 不匹配".to_string());
+        }
+        let (db, session_id) =
+            super::providers::astrbot::validate_sqlite_source_for_content(source_path)?;
+        SourceLocation::Sqlite { db, session_id }
     } else if source_path.starts_with("sqlite:") {
         if provider_id != "opencode" {
             return Err("会话来源与 Agent 不匹配".to_string());
@@ -76,6 +90,21 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         let (db, session_id) =
             super::providers::opencode::validate_sqlite_source_for_content(source_path)?;
         SourceLocation::Sqlite { db, session_id }
+    } else if source_path.starts_with("custom:") {
+        // 自定义源不产出 ContentRef，这里仍走同一套根目录 + 符号链接校验，
+        // 防止伪造的 source_path 借道内容读取越过 descriptor 声明的目录。
+        let (_, path) = super::providers::custom::validate_source(provider_id, source_path)?;
+        let canonical = validated_file_source(provider_id, &path.to_string_lossy())?;
+        let roots = provider_roots(provider_id)?;
+        let root = roots
+            .into_iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .find(|r| canonical.starts_with(r))
+            .ok_or_else(|| OUTSIDE.to_string())?;
+        SourceLocation::Path {
+            path: canonical,
+            root,
+        }
     } else {
         let canonical = validated_file_source(provider_id, source_path)?;
         let roots = provider_roots(provider_id)?;
@@ -365,6 +394,7 @@ fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
             &["data", "content"],
         ),
         "zcode" => (&["part", "message"], &["data"]),
+        "weworker" => (&["messages"], &["content"]),
         _ => (&[], &[]),
     };
     tables.contains(&table) && columns.contains(&column)
@@ -387,8 +417,14 @@ fn read_sqlite_cell(
     )
     .map_err(|_| "无法打开会话数据库".to_string())?;
     let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
+    // WeWorker 的 messages 表以 work_id 关联会话，其余 SQLite provider 用 session_id。
+    let scope_column = if provider_id == "weworker" {
+        "work_id"
+    } else {
+        "session_id"
+    };
     let sql = format!(
-        "SELECT length(CAST({column} AS BLOB)), {column} FROM {table} WHERE id = ?1 AND session_id = ?2"
+        "SELECT length(CAST({column} AS BLOB)), {column} FROM {table} WHERE id = ?1 AND {scope_column} = ?2"
     );
     let (size, cell): (Option<i64>, rusqlite::types::Value) = conn
         .query_row(&sql, rusqlite::params![id, session_id], |row| {
